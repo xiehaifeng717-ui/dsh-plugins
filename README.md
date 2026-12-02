@@ -8,7 +8,7 @@
 
 | 插件 | 版本 | 功能 | 安装标识 |
 |---|---|---|---|
-| [usage-billing](packages/usage-billing) | 2.0.0 | 输入框 Token 用量弹窗里的峰谷计价（RMB / USD） | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/usage-billing` |
+| [usage-billing](packages/usage-billing) | 2.1.0 | 输入框 Token 用量弹窗的峰谷计价（RMB / USD），以及侧栏每个会话的花费徽标 | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/usage-billing` |
 | [dsh-calendar](packages/dsh-calendar) | 1.6.7 | 日历 + 滚动 365 天 Token 活动热力图（含账户级 Platform 用量） | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/dsh-calendar` |
 
 ## 安装
@@ -76,6 +76,48 @@ dsh plugin --profile desktop add link:/e/dsh/dsh_workspace/dsh-plugins/packages/
 - 不使用 `workspace:*` 依赖，保证 GitHub 直装可用
 - 提交信息用 `feat(<插件>): ...` / `fix(<插件>): ...`
 - 每个插件独立打 tag，格式 `<插件名>-v<版本>`，例如 `dsh-calendar-v1.6.7`
+
+## 新插件开工检查清单
+
+一个插件有**三处身份必须完全一致**，少改一处就会出现「插件页显示已启用、界面却不出现」——这是本项目踩过两次的坑。
+
+| 位置 | 字段 | 说明 |
+|---|---|---|
+| 1 | `package.json` 的 `name` | 包名，也是 DSH 的插件单位 |
+| 2 | `cordis.patch.yml` 的 bundle 行 `name` | 加载器按这个名字去 `node_modules` 解析，对不上就加载不到 |
+| 3 | `client.js` 的 `window.__ModuleLoader__.load({ id })` | 浏览器端按包名查 factory；对不上会报 `loaded without registering "…"`，表现为 Host 正常、界面缺失 |
+
+改名或新建包时，先 `grep -r '@local/' packages/` 确认没有漏网的旧名字。
+
+### 目录骨架
+
+新包至少要包含：`package.json`、`cordis.patch.yml`、`index.js`（Host 半边）、`client.js`（浏览器半边）、`locale/zh.json`、`locale/en.json`、`icon.svg`、`README.md`。
+
+`package.json` 里这三段不能少：
+
+```json
+{
+  "private": true,
+  "engines": { "dsh": "^0.2.2-rc.5" },
+  "repository": { "type": "git", "url": "https://github.com/xiehaifeng717-ui/dsh-plugins.git", "directory": "packages/<插件名>" },
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": { "platform": "web", "immediately": true, "inject": ["<依赖的客户端包>"] }
+  }
+}
+```
+
+`private: true` 防止误发 npm；`files` 里列出的文件才会被打进 `pnpm pack` 的 tarball。
+
+### 检查顺序
+
+1. **语法**：`node --check index.js && node --check client.js`
+2. **JSON/YAML**：`node -e "JSON.parse(require('fs').readFileSync('package.json'))"`，locale 两个文件同样
+3. **三处同名**：见上面的表
+4. **装进 profile**：`plugin_manager install_bundle` 或插件页「添加插件」填 `link:<绝对路径>`
+5. **Host 半边**：`list_plugins` 里对应行的 `fiberPhase` 必须是 `active`
+6. **客户端半边**：刷新窗口看界面；字段拿不到时先确认投影是否声明了 `summary: false`（声明了就不会出现在会话列表行里）
+7. **改动生效**：`client.js` 改动刷新即可；`index.js` 改动要禁用再启用该插件行
 
 ## License
 

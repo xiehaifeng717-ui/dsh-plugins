@@ -18,7 +18,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const { createPortal } = require('react-dom')
-    const { useEffect, useLayoutEffect, useRef, useState } = React
+    const { useEffect, useLayoutEffect, useMemo, useRef, useState } = React
     const h = React.createElement
     const NS = 'usage-billing'
 
@@ -90,6 +90,10 @@ window.__ModuleLoader__.load({
       '.dsu-tokens{color:var(--dsw-alias-label-secondary)}',
       '.dsu-cost{color:var(--dsw-alias-label-secondary);min-width:52px}',
       '.dsu-split{display:flex;align-items:center;gap:6px;margin-top:10px;padding-top:8px;border-top:0.5px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums;white-space:nowrap}',
+      // Sidebar Session-row badge. The slot is documented as non-interactive, so
+      // it must not swallow the row's own click; the muted colour keeps it out
+      // of the title's reading order.
+      '.dsu-row-cost{pointer-events:none;color:var(--dsw-alias-label-tertiary);font-size:calc(var(--dsh-content-font-size-secondary,13px) - 3px);font-variant-numeric:tabular-nums;white-space:nowrap}',
     ].join('\n')
 
     const ICON = h('svg', {
@@ -304,6 +308,83 @@ window.__ModuleLoader__.load({
           listeners.clear()
         },
       }
+    }
+
+    /**
+     * Observe the Session catalog's list snapshot.
+     *
+     * The badge needs every row's summary projections, not just the open one,
+     * so it reads `sessions.list` (which carries `projectionValues` for catalog
+     * rows) instead of the per-Session `useProjection` seat. Subscribing is
+     * best-effort: a snapshot that cannot be subscribed to still renders its
+     * current value instead of failing the slot, and a React build without
+     * `useSyncExternalStore` falls back to an effect-driven re-render.
+     * @param {object | undefined} list - the `sessions.list` observable snapshot.
+     * @returns {object | undefined} the current list state.
+     */
+    function useSessionList(list) {
+      const subscribe = useMemo(() => (listener) => {
+        if (typeof list?.subscribe !== 'function') return () => {}
+        try {
+          const dispose = list.subscribe(listener)
+          return typeof dispose === 'function' ? dispose : () => {}
+        } catch {
+          return () => {}
+        }
+      }, [list])
+      const read = useMemo(() => () => {
+        try { return list?.getSnapshot() } catch { return undefined }
+      }, [list])
+      const [, force] = useState(0)
+      useEffect(() => subscribe(() => { force(tick => tick + 1) }), [subscribe])
+      return typeof React.useSyncExternalStore === 'function'
+        ? React.useSyncExternalStore(subscribe, read, read)
+        : read()
+    }
+
+    /**
+     * Re-pull the Session list while the Host is still warming cold checkpoints.
+     *
+     * The Host folds missing `usageBilling` rows in the background at startup,
+     * so the first list pull can land before those values exist and the badge
+     * would stay blank until some unrelated activity refreshed the list. This
+     * polls a bounded number of times and stops as soon as every live row
+     * carries the projection, so a fully warm start costs one extra call.
+     * @param {object | undefined} sessions - the `sessions` Client service.
+     * @returns {() => void} cancellation.
+     */
+    function startListWarmPoll(sessions) {
+      const MAX_ATTEMPTS = 8
+      const INTERVAL_MS = 4000
+      let attempts = 0
+      let handle
+      const stop = () => {
+        if (handle !== undefined) {
+          clearTimeout(handle)
+          handle = undefined
+        }
+      }
+      /** Whether any listed non-blank row still lacks the projection. */
+      const pending = () => {
+        let state
+        try { state = sessions?.list?.getSnapshot() } catch { return false }
+        const ids = state?.ids
+        if (!Array.isArray(ids) || ids.length === 0) return false
+        return ids.some((id) => {
+          const row = state.byId?.[id]
+          return row !== undefined && row.blank !== true
+            && row.projectionValues?.usageBilling === undefined
+        })
+      }
+      const tick = () => {
+        handle = undefined
+        if (attempts >= MAX_ATTEMPTS || !pending()) return
+        attempts += 1
+        try { void sessions?.refresh?.() } catch { /* a failed refresh retries on the next tick */ }
+        handle = setTimeout(tick, INTERVAL_MS)
+      }
+      handle = setTimeout(tick, INTERVAL_MS)
+      return stop
     }
 
     /** Close the portaled panel on Escape, an outside pointerdown, or an outside click. */
@@ -550,6 +631,7 @@ window.__ModuleLoader__.load({
       'split.offPeak': '谷时',
       'split.fallback': '旧投影：当前时段估算',
       'model.none': '未知模型',
+      'badge.title': '本会话预计花费 {cost}（按峰谷单价估算）',
     }
 
     const en = {
@@ -572,10 +654,11 @@ window.__ModuleLoader__.load({
       'split.offPeak': 'Off-peak',
       'split.fallback': 'Legacy projection: current-window estimate',
       'model.none': 'Unknown model',
+      'badge.title': 'Estimated spend for this session: {cost} (peak/off-peak rates)',
     }
 
     return {
-      inject: ['slots', 'locale'],
+      inject: ['slots', 'locale', 'sessions'],
       apply(ctx) {
         const style = document.createElement('style')
         style.dataset.dshPlugin = NS
@@ -592,6 +675,11 @@ window.__ModuleLoader__.load({
         const modeStore = createModeStore(form)
         ctx.effect(() => () => { modeStore.dispose() }, 'usage-billing: performance mode')
 
+        // A cold start can render the Sidebar before the Host finished warming
+        // cached checkpoints, so re-pull the list a bounded number of times
+        // instead of leaving those rows blank until unrelated activity.
+        ctx.effect(() => startListWarmPoll(ctx.sessions), 'usage-billing: warm list poll')
+
         // Reusing the shipped `usage` id puts this entry in that cell and
         // shadows the built-in pill. The shipped entry registers the same id at
         // priority 0, and the slot core rejects a same-priority duplicate at
@@ -605,6 +693,30 @@ window.__ModuleLoader__.load({
           locale: NS,
           inject: () => ({ hooks: { performanceUsage: modeStore.snapshot } }),
         }, UsageBillingPill))
+
+        // Sidebar Session-row spend badge. The row hands over its own
+        // `sessionId`; the amount comes from that row's summary projection, so
+        // pricing a Session never opens it and costs no extra request. A row
+        // whose log predates the projection has no cached state and renders
+        // nothing rather than a misleading ¥0.
+        ctx.slots.inject('sidebar.session.row.trailing', () => ctx.slots.register({
+          name: 'sidebar.session.row.trailing',
+          id: 'usage-cost',
+          order: 20,
+          locale: NS,
+        }, function SessionCostBadge(props) {
+          const t = typeof props.t === 'function'
+            ? props.t
+            : (_key, params) => (params?.cost ?? '')
+          const state = useSessionList(ctx.sessions?.list)
+          const billing = state?.byId?.[props.sessionId]?.projectionValues?.usageBilling
+          const { view } = viewOf(billing, undefined)
+          if (view === undefined) return null
+          const { cost } = costsFromView(view, 'cny')
+          if (!(cost.total > 0)) return null
+          const money = formatMoney(cost.total, 'cny')
+          return h('span', { className: 'dsu-row-cost', title: t('badge.title', { cost: money }) }, money)
+        }))
       },
     }
   },

@@ -135,6 +135,10 @@ function clonePeriods(periods) {
  * @returns {object} the same reference for irrelevant events, else a new state.
  */
 export function foldEvent(state, event) {
+  // A forked Session replays its parent's prefix; those attempts are the
+  // parent's bill, not this Session's, so the count `init` recorded is skipped
+  // before any folding starts.
+  if (state.skip > 0) return { ...state, skip: state.skip - 1 }
   if (event.type === 'request/header') {
     const config = event.data?.header?.config
     const model = config?.model
@@ -183,18 +187,88 @@ export function foldEvent(state, event) {
 /** Host state schema; the registry only uses this for checkpoint restore. */
 const identitySchema = { parse: value => value }
 
-/** The v2 projection definition, client-visible as `usageBilling`. */
-const usageBillingProjection = {
+/**
+ * The v2 projection definition, client-visible as `usageBilling`.
+ *
+ * Deliberately **not** `summary: false`. A summary-marked projection rides
+ * every Session-list row as `projectionValues[key]`, which is what lets the
+ * Sidebar row badge price a Session without opening it and without one
+ * projection request per row. The cost is payload size only: `view` returns
+ * the already-computed `totals` object unchanged, so the Host performs no
+ * extra fold per row, and a Session whose log predates this projection simply
+ * has no cached state and therefore no badge (see `warmBillingHistory`).
+ *
+ * `stateVersion` 2 adds the inherited-prefix skip: a forked Session replays its
+ * parent's prefix, and counting those events would bill the child for the whole
+ * parent transcript. The bump also invalidates cached version-1 rows, whose
+ * fork totals were folded without the skip, so every Session is re-folded once.
+ */
+export const usageBillingProjection = {
   key: 'usageBilling',
-  stateVersion: 1,
+  stateVersion: 2,
   stateSchema: identitySchema,
-  init: () => ({ totals: {}, route: null, last: null }),
+  init: (_header, inheritedEventCount) => ({
+    totals: {},
+    route: null,
+    last: null,
+    skip: Number.isSafeInteger(inheritedEventCount) ? inheritedEventCount : 0,
+  }),
   apply: foldEvent,
   wire: {
     viewSchema: identitySchema,
     view: state => state.totals,
-    summary: false,
   },
+}
+
+/**
+ * Warm the persisted projection cache for cold Sessions.
+ *
+ * A Session-list row serves cold projections only from cached checkpoints, so a
+ * Session whose log predates this projection — or whose row was written at
+ * `stateVersion` 1 — carries no `usageBilling` value and the Sidebar badge stays
+ * blank until someone opens that Session. This one-time background pass reads
+ * each stored log and folds it through `sessionProjectionCache.coldSnapshot`,
+ * which seeds the already-checkpointed units and writes the refreshed record
+ * back. Later starts skip rows that already carry the current version.
+ * @param {object} cache - sessionProjectionCache service.
+ * @param {object} persistence - sessionPersistence service.
+ * @param {object | undefined} logger - Host logger.
+ * @param {AbortSignal} signal - plugin-lifetime cancellation.
+ * @returns {Promise<void>} resolution after the pass or cancellation.
+ */
+async function warmBillingHistory(cache, persistence, logger, signal) {
+  let snapshots
+  try {
+    snapshots = await persistence.list({ signal })
+  } catch (error) {
+    if (!signal.aborted) logger?.warn?.('usage-billing: history list failed', error)
+    return
+  }
+  let warmed = 0
+  for (const snapshot of snapshots) {
+    if (signal.aborted) return
+    if (snapshot.formatStatus === 'migration-required') continue
+    let cached
+    try {
+      cached = cache.cachedSnapshot(snapshot.header, ['usageBilling'])
+    } catch {
+      cached = undefined
+    }
+    if (cached !== undefined && cached.values?.usageBilling !== undefined) continue
+    let handle
+    try {
+      handle = await persistence.open(snapshot.header.id, 'read', { signal })
+      const { events } = await handle.read(0, undefined, { signal })
+      cache.coldSnapshot(snapshot.header, handle.inheritedEventCount, events)
+      warmed += 1
+    } catch (error) {
+      if (signal.aborted) return
+      logger?.warn?.(`usage-billing: warm failed for ${String(snapshot.header.id)}`, error)
+    } finally {
+      if (handle !== undefined) await handle.close().catch(() => {})
+    }
+  }
+  if (warmed > 0) logger?.info?.(`usage-billing: billing history warmed for ${warmed} session(s)`)
 }
 
 /**
@@ -204,4 +278,18 @@ const usageBillingProjection = {
  */
 export async function apply(ctx) {
   await ctx.sessionProjections.register(usageBillingProjection)
+
+  // Cold rows serve projections only from cached checkpoints, so Sessions the
+  // cache does not already cover would show no Sidebar amount until opened.
+  // Both services are optional: a Host without the cache simply keeps the
+  // open-Session behaviour.
+  const cache = ctx.get('sessionProjectionCache')
+  const persistence = ctx.get('sessionPersistence')
+  if (cache !== undefined && persistence !== undefined && typeof cache.coldSnapshot === 'function') {
+    ctx.effect(() => {
+      const controller = new AbortController()
+      void warmBillingHistory(cache, persistence, ctx.logger, controller.signal)
+      return () => controller.abort()
+    }, 'usage-billing: warm billing history')
+  }
 }

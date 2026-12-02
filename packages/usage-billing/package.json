@@ -1,6 +1,6 @@
 {
   "name": "@xiehaifeng717-ui/usage-billing",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "license": "MIT",
   "engines": { "dsh": "^0.2.2-rc.5" },
   "repository": { "type": "git", "url": "https://github.com/xiehaifeng717-ui/dsh-plugins.git", "directory": "packages/usage-billing" },
