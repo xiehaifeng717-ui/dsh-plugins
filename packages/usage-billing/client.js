@@ -14,7 +14,7 @@
  */
 
 window.__ModuleLoader__.load({
-  id: '@local/usage-billing',
+  id: '@xiehaifeng717-ui/usage-billing',
   factory(require) {
     const React = require('react')
     const { createPortal } = require('react-dom')

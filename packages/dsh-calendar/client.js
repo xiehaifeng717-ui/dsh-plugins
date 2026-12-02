@@ -8,7 +8,7 @@
  */
 
 window.__ModuleLoader__.load({
-  id: '@local/dsh-calendar',
+  id: '@xiehaifeng717-ui/dsh-calendar',
   factory(require) {
     const React = require('react')
     const { createPortal } = require('react-dom')
