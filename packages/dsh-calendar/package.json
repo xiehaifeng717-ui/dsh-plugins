@@ -1,0 +1,39 @@
+{
+  "name": "@xiehaifeng717-ui/dsh-calendar",
+  "version": "1.6.7",
+  "license": "MIT",
+  "engines": { "dsh": "^0.2.2-rc.5" },
+  "repository": { "type": "git", "url": "https://github.com/xiehaifeng717-ui/dsh-plugins.git", "directory": "packages/dsh-calendar" },
+  "private": true,
+  "type": "module",
+  "description": "Calendar and a rolling 365-day Token activity heatmap with account-wide Platform usage for DSH.",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "README.md",
+    "SOURCES.md",
+    "locale/*.json",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-api-session-controller",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  }
+}

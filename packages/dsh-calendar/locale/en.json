@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Calendar and Token activity",
+    "description": "Two local views: a small calendar icon below the composer next to the cache-hit reading (2025–2050 Gregorian month view, with a relative-day reading after picking a date and a top switch to show each day's tiny token amount), and a Token activity page in the sidebar between Automations and More. The page is a rolling 365-day daily heatmap of account-wide DeepSeek Platform token usage, including other devices, with compact 万/亿-style counts plus total tokens, active days, peak day, and longest streak. Account usage is read Host-side from the Platform API and falls back to local Sessions when signed out. No lunar dates, holidays, events, or non-usage network requests."
+  }
+}

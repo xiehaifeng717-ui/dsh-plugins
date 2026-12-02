@@ -1,0 +1,48 @@
+# 日历数据来源与校验 / Calendar sources and validation
+
+本插件只显示**公历**，不包含农历、节气、节假日或调休数据。
+
+## 权威来源
+
+- **香港天文台（HKO）· 公历与农历日期对照表**
+  https://www.hko.gov.hk/tc/gts/time/conversion.htm
+  用于核对 2025–2050 的公历日期与星期对应关系；香港天文台是官方授时/历法机构。
+- **中国科学院紫金山天文台《中国天文年历》**
+  中国天文年历与农历的权威编算机构；后续如需农历/节气，以此为准。
+- **中国政府网 · 国务院办公厅节假日安排**
+  https://www.gov.cn/
+  每年发布的法定节假日与调休安排；本版本尚未接入，后续做账单峰谷节假日表时使用。
+- **timeanddate.com · Calendar**
+  https://www.timeanddate.com/calendar/
+  用于交叉核对月份起始星期、闰年和月末日期。
+
+## 实现
+
+- 公历是确定性的：月末天数按 `Date.UTC(year, month + 1, 0)` 计算，月份起始星期按 `Date.UTC(year, month, 1)` 的 UTC 星期计算，再转成周一起始。
+- 2025–2050 的闰年：2028、2032、2036、2040、2044、2048。
+- 范围边界：2025-01 至 2050-12，翻页越界时按钮禁用。
+- “今天”按 **Asia/Shanghai** 取日期，不依赖宿主时区。
+- 校验：用 Python `calendar` 模块生成 2025–2050 每个月的首日星期与天数，与本插件同一算法逐月比对；同时抽查 HKO 对照表的月份起始日期。
+
+## 未包含
+
+- 农历、二十四节气。
+- 中国法定节假日与调休（后续版本）。
+- 日程、提醒、数据存储；点选日期只计算相对今天的天数，不落盘。
+
+## Token 活动
+
+### 账户全量
+
+- 首选数据来自 DeepSeek Platform 的私有用量接口：`GET https://platform.deepseek.com/api/v0/usage/amount?month=<month>&year=<year>`，使用当前 DSH 账户授权的 `x-dsh-auth-token` 头。该接口与 Platform 用量页的日桶同源，覆盖账号在其他设备、其他 API Key 上的消耗；它不是公开文档 API，可能被平台调整。
+- 月度响应为 `data.biz_data.days[].data[].usage[]`，每项形如 `{ type, amount }`。Token 统计只累加 `PROMPT_TOKEN`、`PROMPT_CACHE_HIT_TOKEN`、`PROMPT_CACHE_MISS_TOKEN`、`RESPONSE_TOKEN`；`REQUEST` 是请求次数，不计入 Token。
+- 最近 365 天按月份并行读取 13 个月，日期键 `YYYY-MM-DD` 按平台日桶；Host 缓存 10 分钟。
+- 令牌只留在 Host 的 `/dsh-calendar/account-usage` 路由内部，不进入页面、不写日志；路由只返回每日 Token 合计。
+- 端点与响应形态的公开旁证：[CodexBar DeepSeek 数据源](https://github.com/steipete/CodexBar/blob/main/docs/deepseek.md)（`usage/by_api_key/amount` 与 `usage/amount` 的月度回退）。
+
+### 本机回退
+
+- 账户未登录、接口不可用或离线时，读取本机已持久化的会话日志：逐条读取 `assistant/message` / `assistant/attempt` 的 provider usage，按请求完成时间（Asia/Shanghai）归入当天。
+- Fork/种子继承的事件通过 `init` 的 `inheritedEventCount` 跳过，避免父子会话重复计数。
+- 今日用量取「账户日桶」与「本机会话」的较大值，避免平台当天尚未汇总时偏低。
+- 不读取远端账号数据以外的任何内容；账户路由是唯一的联网读取。
