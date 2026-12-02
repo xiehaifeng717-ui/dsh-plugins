@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Peak/off-peak token billing",
+    "description": "Estimates cost in the composer's Token usage dialog from the model each request actually used and the peak/off-peak window it completed in. Open the total-token pill: every billing row shows its cost, the heading shows the session total, a Peak/Off-peak split sits at the bottom, and a ¥/$ switch converts the whole column. Peak is Beijing time Mon–Fri 09:00–12:00 and 14:00–18:00; everything else, including weekends, is off-peak. Chinese statutory holidays are not excluded yet, so a weekday holiday is currently priced as peak. Official deepseek-flash and deepseek-v4-pro tables are built in (peak is double off-peak); requests are attributed by completion time, so a session that crosses a boundary or switches models is priced per request. The cache-hit row shows only its percentage. Estimates only; nothing leaves the browser, and turning the plugin off restores the built-in dialog."
+  }
+}

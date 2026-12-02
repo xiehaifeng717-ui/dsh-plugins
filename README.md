@@ -8,6 +8,7 @@
 
 | 插件 | 版本 | 功能 | 安装标识 |
 |---|---|---|---|
+| [usage-billing](packages/usage-billing) | 2.0.0 | 输入框 Token 用量弹窗里的峰谷计价（RMB / USD） | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/usage-billing` |
 | [dsh-calendar](packages/dsh-calendar) | 1.6.7 | 日历 + 滚动 365 天 Token 活动热力图（含账户级 Platform 用量） | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/dsh-calendar` |
 
 ## 安装
@@ -19,7 +20,7 @@
 3. 粘贴对应插件的「安装标识」，例如：
 
 ```
-github:xiehaifeng717-ui/dsh-plugins#path:/packages/dsh-calendar
+github:xiehaifeng717-ui/dsh-plugins#path:/packages/usage-billing
 ```
 
 4. 安装完成后启用插件，重启一次 DSH
@@ -27,7 +28,7 @@ github:xiehaifeng717-ui/dsh-plugins#path:/packages/dsh-calendar
 ### 方式二：命令行
 
 ```bash
-dsh plugin --profile desktop add "github:xiehaifeng717-ui/dsh-plugins#path:/packages/dsh-calendar"
+dsh plugin --profile desktop add "github:xiehaifeng717-ui/dsh-plugins#path:/packages/usage-billing"
 ```
 
 Web 版把 `desktop` 换成自己的 profile 名。注意 `#` 后面的内容要加引号，否则会被 shell 当成注释。
@@ -42,13 +43,14 @@ Web 版把 `desktop` 换成自己的 profile 名。注意 `#` 后面的内容要
 ```
 dsh-plugins/
 ├─ packages/
-│  ├─ dsh-calendar/          # 日历 + Token 活动
-│  │  ├─ index.js            # Host 半边：会话投影、路由
-│  │  ├─ client.js           # 浏览器半边：界面、插槽
+│  ├─ usage-billing/         # 峰谷计价
+│  │  ├─ index.js            # Host 半边
+│  │  ├─ client.js           # 浏览器半边
 │  │  ├─ cordis.patch.yml    # bundle patch
 │  │  ├─ package.json
 │  │  ├─ locale/
 │  │  └─ README.md
+│  ├─ dsh-calendar/          # 日历 + Token 活动
 │  └─ ...
 ├─ pnpm-workspace.yaml
 ├─ package.json              # 仓库根，private，不发布
