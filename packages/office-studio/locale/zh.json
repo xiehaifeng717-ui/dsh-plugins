@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "制作文件",
+    "description": "会话页签里的文档制作台：填清需求，由当前会话的 agent 用 Office 技能生成 Word / Excel / PowerPoint / Markdown 文件，右侧内嵌预览，导出时再问你放在哪个目录。文件先落在工作区的 .dsh-office 目录，不会直接写到别处。"
+  }
+}

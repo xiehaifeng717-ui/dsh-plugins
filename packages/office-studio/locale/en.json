@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Make a document",
+    "description": "A document desk inside the Session tab strip: describe what you need, and the Session's agent builds a Word/Excel/PowerPoint/Markdown file with the Office skills. Preview it inline, then choose a destination when exporting. Drafts stay in the workspace's .dsh-office folder until you export."
+  }
+}
