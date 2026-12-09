@@ -18,7 +18,7 @@
  * @module @xiehaifeng717-ui/office-studio
  */
 
-import { promises as fsp } from 'node:fs'
+import { createReadStream, promises as fsp } from 'node:fs'
 import { basename, extname, isAbsolute, join, resolve, sep } from 'node:path'
 
 /** Cordis plugin identity used by Loader diagnostics. */
@@ -95,6 +95,33 @@ async function workspaceOf(value) {
 }
 
 /**
+ * Resolve a destination directory, creating it when missing.
+ *
+ * Export is the one place the user names a directory that may not exist yet —
+ * the default `exports/` folder is created on first use. Unlike
+ * {@link workspaceOf} this accepts a path that is not there yet, but it still
+ * requires an absolute path and refuses to descend through a file.
+ * @param {string} value - candidate absolute directory.
+ * @returns {Promise<string>} the resolved, existing directory.
+ * @throws {Error} when the path is relative or a parent component is a file.
+ */
+async function ensureDirectory(value) {
+  if (typeof value !== 'string' || value === '' || !isAbsolute(value)) {
+    throw new Error('destination path must be absolute')
+  }
+  const directory = resolve(value)
+  let stats
+  try {
+    stats = await fsp.stat(directory)
+  } catch {
+    stats = undefined
+  }
+  if (stats !== undefined && !stats.isDirectory()) throw new Error('destination is not a directory')
+  if (stats === undefined) await fsp.mkdir(directory, { recursive: true })
+  return directory
+}
+
+/**
  * Build the job directory for one workspace.
  * @param {string} workspace - resolved workspace root.
  * @param {string} jobId - validated job id.
@@ -128,8 +155,15 @@ function newJobId() {
   return `${stamp}-${salt}`
 }
 
+/** Windows device names a file may not be called, with or without an extension. */
+const RESERVED_STEM = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i
+
 /**
  * A file name that is safe on Windows, derived from the user's title.
+ *
+ * Windows refuses a name whose stem ends in a dot or a space, and reserves a few
+ * device names; both would make the agent's write fail with a confusing error,
+ * so they are repaired here instead.
  * @param {string} title - requested title, may be empty.
  * @param {string} kind - document kind, which supplies the extension.
  * @returns {string} a candidate file name.
@@ -140,8 +174,12 @@ function fileNameFor(title, kind) {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 60)
+    // A stem that ends in a dot or space is rejected by Windows once the
+    // extension is appended before it, e.g. "报告 .docx".
+    .replace(/[. ]+$/g, '')
+    .trim()
   const stem = cleaned === '' ? '未命名文档' : cleaned
-  return `${stem}.${kind}`
+  return `${RESERVED_STEM.test(stem) ? `${stem}_` : stem}.${kind}`
 }
 
 /**
@@ -149,8 +187,13 @@ function fileNameFor(title, kind) {
  *
  * Kept Host-side so the wording can change without a client reload, and because
  * the prompt is the single place that couples this plugin to the Office skills.
+ * Paths are absolute: the agent's working directory is normally the same
+ * workspace, but a Session whose `cwd` differs would otherwise write the file
+ * somewhere this plugin never reads.
  * @param {object} spec - the job specification.
- * @param {string} spec.relativeDir - job directory relative to the workspace.
+ * @param {string} spec.workspace - absolute workspace root.
+ * @param {string} spec.specPath - absolute `spec.json` path.
+ * @param {string} spec.outDir - absolute `out/` directory.
  * @param {string} spec.target - output file name inside `out/`.
  * @param {string} spec.kind - document kind.
  * @param {string} spec.title - requested title.
@@ -158,13 +201,26 @@ function fileNameFor(title, kind) {
  * @param {string} spec.requirement - the user's own wording.
  * @returns {string} the prompt body.
  */
+/** The authoring skill that matches each Office kind, when one exists. */
+const SKILL_BY_KIND = {
+  docx: 'office-docx',
+  xlsx: 'office-xlsx',
+  pptx: 'office-pptx',
+}
+
 function promptFor(spec) {
   const needsPreview = spec.kind !== 'md'
+  const skill = SKILL_BY_KIND[spec.kind]
   const lines = [
-    `请用 Office 技能在当前工作区生成一份文档，不要提问，直接完成。`,
+    `请使用 Office 技能生成一份文档，不要提问，直接完成。`,
     ``,
-    `- 需求文件：${spec.relativeDir}/spec.json（可读取其中的完整要求）`,
-    `- 输出位置：${spec.relativeDir}/out/${spec.target}`,
+    skill === undefined
+      ? `- 目标：一份 Markdown 文件`
+      : `- 先加载技能：${skill}（office_convert / office_render 在该技能激活后才可用；本机若没有该技能，改用 Python 的 python-docx / openpyxl / python-pptx 直接生成同样格式的文件）`,
+    `- 工作区：${spec.workspace}`,
+    `- 需求文件：${spec.specPath}（可读取其中的完整要求）`,
+    `- 输出目录：${spec.outDir}`,
+    `- 输出文件：${spec.target}（路径 ${join(spec.outDir, spec.target)}）`,
     `- 文档类型：${spec.kind}`,
     `- 标题：${spec.title}`,
     spec.template === 'blank' ? '' : `- 参照模板：${spec.template}（按该模板的组织方式排版）`,
@@ -173,9 +229,9 @@ function promptFor(spec) {
     `要求：`,
     `1. 先把文件写到上面的输出路径（目录若不存在请创建），文件名保持不变。`,
     needsPreview
-      ? `2. 写完后用 office_convert 把它转成 PDF，并把转换得到的那份临时文件复制为 ${spec.relativeDir}/out/preview.pdf —— 右侧预览区依赖这个文件。`
+      ? `2. 写完后用 office_convert 把它转成 PDF，并把转换得到的那份临时文件复制为 ${join(spec.outDir, 'preview.pdf')} —— 预览区依赖这个文件。转换不可用时跳过这一步，并在结果里说明。`
       : `2. Markdown 不需要额外转换，写完即可。`,
-    `3. 只创建这一个文档，不要顺手改动工作区里的其他文件。`,
+    `3. 只创建这一个文档，不要改动工作区里的其他文件。`,
     `4. 完成后用一句话说明生成结果和文件路径。`,
   ]
   return lines.filter(line => line !== '').join('\n')
@@ -217,16 +273,27 @@ async function readJob(workspace, jobId) {
     files.push({ name: entry.name, size, mtime })
   }
   files.sort((left, right) => left.name.localeCompare(right.name))
-  const preview = files.some(file => file.name.toLowerCase() === 'preview.pdf')
-    ? 'preview.pdf'
-    : undefined
-  const artifacts = files.filter(file => file.name.toLowerCase() !== 'preview.pdf')
+  const previewFile = files.find(file => file.name.toLowerCase() === 'preview.pdf')
+  // The agent is asked for exactly one document, but it may leave scratch files
+  // (a converted original, notes). The requested target wins; anything else is
+  // ordered after it so the pane never picks a scratch file.
+  const target = typeof spec?.target === 'string' ? spec.target : undefined
+  const artifacts = files
+    .filter(file => file.name.toLowerCase() !== 'preview.pdf')
+    .sort((left, right) => {
+      const leftPreferred = left.name === target ? 0 : 1
+      const rightPreferred = right.name === target ? 0 : 1
+      if (leftPreferred !== rightPreferred) return leftPreferred - rightPreferred
+      return left.name.localeCompare(right.name)
+    })
   return {
     jobId,
     spec,
     files,
     artifacts,
-    preview,
+    // Return the stored name (not a normalized one) so the preview URL fetches
+    // the file that is actually on disk.
+    preview: previewFile?.name,
     // "producing" covers the window where the agent is still writing: no
     // artifact yet, and the spec is younger than the abandonment horizon.
     phase: artifacts.length > 0 ? 'ready' : (spec === null ? 'unknown' : 'producing'),
@@ -319,6 +386,16 @@ export function apply(ctx) {
             const jobId = newJobId()
             const directory = jobDirOf(workspace, jobId)
             await fsp.mkdir(join(directory, 'out'), { recursive: true })
+            // A workspace is usually a Git repository, and drafts would then show
+            // up as untracked files on every generation. A self-ignoring folder
+            // keeps them out of `git status` without touching the user's
+            // .gitignore; existing files are left alone.
+            const ignoreFile = join(workspace, JOB_ROOT, '.gitignore')
+            try {
+              await fsp.access(ignoreFile)
+            } catch {
+              await fsp.writeFile(ignoreFile, '*\n', 'utf8')
+            }
             const target = fileNameFor(body.title, body.kind)
             const spec = {
               jobId,
@@ -337,7 +414,9 @@ export function apply(ctx) {
               target,
               spec,
               prompt: promptFor({
-                relativeDir: `${JOB_ROOT}/${jobId}`,
+                workspace,
+                specPath: join(directory, 'spec.json'),
+                outDir: join(directory, 'out'),
                 target,
                 kind: spec.kind,
                 title: spec.title,
@@ -363,7 +442,7 @@ export function apply(ctx) {
             const source = join(jobDirOf(workspace, jobId), 'out', name)
             const stats = await fsp.stat(source)
             if (!stats.isFile()) throw new Error('artifact is not a file')
-            const destinationDir = await workspaceOf(body.destDir)
+            const destinationDir = await ensureDirectory(body.destDir)
             const destinationName = fileNameOf(body.filename)
             const destination = join(destinationDir, destinationName)
             if (body.overwrite !== true) {
@@ -380,24 +459,43 @@ export function apply(ctx) {
             return
           }
 
-          if (req.method === 'GET' && route === '/file') {
+          if (req.method === 'GET' || req.method === 'HEAD') {
+            if (route !== '/file') {
+              json(res, 405, { error: 'method-not-allowed', route })
+              return
+            }
             const workspace = await workspaceOf(url.searchParams.get('cwd'))
             const jobId = jobIdOf(url.searchParams.get('jobId'))
             const name = fileNameOf(url.searchParams.get('name'))
             const full = join(jobDirOf(workspace, jobId), 'out', name)
-            const bytes = await fsp.readFile(full)
+            const stats = await fsp.stat(full)
+            if (!stats.isFile()) throw new Error('not a file')
             const extension = extname(name).slice(1).toLowerCase()
             res.statusCode = 200
             res.setHeader('content-type', CONTENT_TYPES[extension] ?? 'application/octet-stream')
-            res.setHeader('content-length', String(bytes.length))
+            res.setHeader('content-length', String(stats.size))
             res.setHeader('cache-control', 'no-store')
             // Inline so the pane can embed the PDF viewer instead of downloading.
-            res.setHeader('content-disposition', `inline; filename="${encodeURIComponent(name)}"`)
+            // `filename*` carries the real name (the titles are usually Chinese);
+            // the quoted form stays as an ASCII-only fallback.
+            res.setHeader(
+              'content-disposition',
+              `inline; filename="document.${extension}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+            )
             if (req.method === 'HEAD') {
               res.end()
               return
             }
-            res.end(bytes)
+            // Stream: a converted slide deck or workbook can be tens of megabytes,
+            // and buffering it whole per request is pointless.
+            await new Promise((resolveDone) => {
+              const stream = createReadStream(full)
+              const settle = () => { resolveDone() }
+              stream.on('error', () => { res.destroy(); settle() })
+              stream.on('end', settle)
+              stream.on('close', settle)
+              stream.pipe(res)
+            })
             return
           }
 

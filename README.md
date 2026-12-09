@@ -8,7 +8,7 @@
 
 | 插件 | 版本 | 功能 | 安装标识 |
 |---|---|---|---|
-| [office-studio](packages/office-studio) | 0.1.0 | 会话页签里的文档制作台：填需求 → 当前会话的 agent 用 Office 技能生成 Word/Excel/PowerPoint/Markdown → 内嵌预览 → 导出时选路径 | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/office-studio` |
+| [office-studio](packages/office-studio) | 0.2.0 | 会话**右侧栏**的文档制作台：填需求 → 当前会话的 agent 用 Office 技能生成 Word/Excel/PowerPoint/Markdown → 内嵌预览 → 导出时选路径 | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/office-studio` |
 | [usage-billing](packages/usage-billing) | 2.1.0 | 输入框 Token 用量弹窗的峰谷计价（RMB / USD），以及侧栏每个会话的花费徽标 | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/usage-billing` |
 | [dsh-calendar](packages/dsh-calendar) | 1.6.7 | 日历 + 滚动 365 天 Token 活动热力图（含账户级 Platform 用量） | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/dsh-calendar` |
 

@@ -14,6 +14,10 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     const NS = 'office-studio'
 
+    /** Right-Sidebar tab type identity: the definition id and the kind `openTab` takes. */
+    const TAB_ID = '@xiehaifeng717-ui/office-studio'
+    const TAB_KIND = 'office-studio'
+
     /** Document kinds the tab can create, in tab order. */
     const KINDS = [
       { id: 'docx', labelKey: 'kind.docx', hintKey: 'kind.docx.hint' },
@@ -44,7 +48,7 @@ window.__ModuleLoader__.load({
       // form controls translucent and lets a wallpaper show through text. One
       // radius scale (8 for controls, 12 for panels) and one border colour keep
       // the control and its popup reading as the same component.
-      '.osm-root{--osm-r:8px;--osm-surface:#ffffff;--osm-surface-2:#f3f4f6;--osm-surface-3:#e9ebef;--osm-ink:#1f2328;--osm-ink-2:#59626d;--osm-line:rgba(16,24,40,.14);--osm-accent:#3d6ef2;--osm-accent-ink:#ffffff;display:flex;flex-direction:column;gap:14px;box-sizing:border-box;width:100%;height:100%;min-height:0;padding:18px 20px 20px;color:var(--osm-ink);font-size:13px;line-height:1.5}',
+      '.osm-root{--osm-r:8px;--osm-surface:#ffffff;--osm-surface-2:#f3f4f6;--osm-surface-3:#e9ebef;--osm-ink:#1f2328;--osm-ink-2:#59626d;--osm-line:rgba(16,24,40,.14);--osm-accent:#3d6ef2;--osm-accent-ink:#ffffff;box-sizing:border-box;width:100%;height:100%;min-height:0;overflow-y:auto;padding:12px 12px 14px;display:flex;flex-direction:column;gap:12px;color:var(--osm-ink);font-size:13px;line-height:1.5}',
       'body[data-ds-dark-theme] .osm-root{--osm-surface:#232329;--osm-surface-2:#2c2c34;--osm-surface-3:#35353e;--osm-ink:#e7e9ec;--osm-ink-2:#a7aeb8;--osm-line:rgba(255,255,255,.16);--osm-accent:#5b83f5;--osm-accent-ink:#ffffff}',
       // ---- header --------------------------------------------------------
       '.osm-head{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center}',
@@ -55,16 +59,26 @@ window.__ModuleLoader__.load({
       '@media (hover:hover){.osm-kind:hover:not([data-active="true"]){background:var(--osm-surface-3)}}',
       '.osm-hint{color:var(--osm-ink-2);font-size:12px}',
       // ---- layout --------------------------------------------------------
-      '.osm-grid{display:grid;grid-template-columns:minmax(260px,340px) minmax(0,1fr);gap:16px;min-height:0;flex:1}',
-      '@media (width<=900px){.osm-grid{grid-template-columns:minmax(0,1fr)}}',
-      '.osm-form{display:flex;flex-direction:column;gap:10px;min-height:0;overflow-y:auto;padding-right:4px}',
+      // The desk lives in the right Sidebar, a narrow column: one stacked flow
+      // (request card, then preview) instead of the two-column layout it had as
+      // a conversation view. Title and template share a row to save height.
+      '.osm-row{display:grid;grid-template-columns:minmax(0,1fr) 148px;gap:8px;align-items:end}',
+      '.osm-form{display:flex;flex-direction:column;gap:10px;flex:none;padding:12px;border:1px solid var(--osm-line);border-radius:12px;background:var(--osm-surface)}',
+      '.osm-form-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding-bottom:2px}',
+      '.osm-form-title{margin:0;font-size:13px;font-weight:600;color:var(--osm-ink)}',
+      '.osm-form-sub{color:var(--osm-ink-2);font-size:11px}',
       '.osm-field{display:flex;flex-direction:column;gap:4px}',
       '.osm-label{color:var(--osm-ink-2);font-size:12px}',
       // ---- controls (one metric family) ----------------------------------
       '.osm-input,.osm-textarea{box-sizing:border-box;width:100%;min-height:30px;padding:4px 10px;border:1px solid var(--osm-line);border-radius:var(--osm-r);background:var(--osm-surface-2);color:var(--osm-ink);font:inherit;font-size:13px}',
       '.osm-input::placeholder,.osm-textarea::placeholder{color:var(--osm-ink-2);opacity:.75}',
       '.osm-input:focus,.osm-textarea:focus{border-color:var(--osm-accent);outline:none;background:var(--osm-surface)}',
-      '.osm-textarea{min-height:96px;padding:8px 10px;resize:vertical;line-height:1.55}',
+      '.osm-textarea{min-height:72px;padding:8px 10px;resize:vertical;line-height:1.55}',
+      // Rendered in the conversation header, outside this desk's own token scope,
+      // so it matches the host buttons it sits beside instead of our surfaces.
+      '.osm-header-button{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:28px;height:28px;padding:0;border:.5px solid transparent;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer}',
+      '@media (hover:hover){.osm-header-button:hover{background:var(--dsw-alias-interactive-bg-hover)}}',
+      '.osm-header-button svg{width:16px;height:16px;opacity:1}',
       // Custom dropdown: the native <select> popup is drawn by the platform and
       // cannot be themed, so a rounded control would open a square, system-
       // coloured list. This one is markup we own.
@@ -89,11 +103,13 @@ window.__ModuleLoader__.load({
       '.osm-error{color:#d93a3a;font-size:12px;overflow-wrap:anywhere}',
       'body[data-ds-dark-theme] .osm-error{color:#ff7b7b}',
       // ---- preview pane --------------------------------------------------
-      '.osm-pane{display:flex;flex-direction:column;min-height:0;border:1px solid var(--osm-line);border-radius:12px;overflow:hidden;background:var(--osm-surface)}',
+      '.osm-pane{display:flex;flex-direction:column;flex:1;min-height:220px;border:1px solid var(--osm-line);border-radius:12px;overflow:hidden;background:var(--osm-surface)}',
       '.osm-pane-head{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--osm-line);background:var(--osm-surface-2);color:var(--osm-ink-2);font-size:12px}',
       '.osm-pane-body{flex:1;min-height:240px;position:relative;overflow:auto;background:var(--osm-surface)}',
       '.osm-frame{width:100%;height:100%;min-height:420px;border:0;background:#fff}',
-      '.osm-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--osm-ink-2);font-size:12px;padding:24px;text-align:center}',
+      '.osm-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center}',
+      '.osm-empty-card{display:flex;flex-direction:column;align-items:center;gap:12px;max-width:360px;padding:30px 28px;border:1px dashed var(--osm-line);border-radius:12px;color:var(--osm-ink-2);font-size:12px;line-height:1.6}',
+      '.osm-empty-icon{width:34px;height:34px;opacity:.45}',
       // ---- rendered markdown ---------------------------------------------
       '.osm-md{box-sizing:border-box;padding:18px 22px;max-width:900px;margin:0 auto;color:var(--osm-ink);font-size:14px;line-height:1.7}',
       '.osm-md h1,.osm-md h2,.osm-md h3{margin:1.1em 0 .5em;line-height:1.35}',
@@ -121,6 +137,23 @@ window.__ModuleLoader__.load({
       '.osm-check{display:flex;align-items:center;gap:6px;color:var(--osm-ink-2);font-size:12px;cursor:pointer}',
       '.osm-dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}',
     ].join('\n')
+
+    /** The document glyph used by the empty preview state. */
+    const DOC_ICON = h('svg', {
+      className: 'osm-empty-icon',
+      viewBox: '0 0 24 24',
+      fill: 'none',
+      stroke: 'currentColor',
+      strokeWidth: 1.5,
+      strokeLinecap: 'round',
+      strokeLinejoin: 'round',
+      'aria-hidden': true,
+    },
+    h('path', { d: 'M6 3.5h7.5L18 8v12.5H6z' }),
+    h('path', { d: 'M13.5 3.5V8H18' }),
+    h('path', { d: 'M9 12.5h6' }),
+    h('path', { d: 'M9 15.5h6' }),
+    h('path', { d: 'M9 18h3.5' }))
 
     /**
      * Escape text for safe inline HTML.
@@ -234,9 +267,22 @@ window.__ModuleLoader__.load({
       return out.join('\n')
     }
 
-    /** Read a JSON response, surfacing the Host's message on failure. */
+    /**
+     * Read a JSON response, surfacing the Host's message on failure.
+     *
+     * Every call is bounded: a wedged request would otherwise hold the form's
+     * only button in its busy state forever.
+     */
     async function requestJson(url, options) {
-      const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store', ...options })
+      const bounded = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+        ? AbortSignal.timeout(20000)
+        : undefined
+      const response = await fetch(url, {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        ...(bounded === undefined ? {} : { signal: bounded }),
+        ...options,
+      })
       const text = await response.text()
       let body
       try { body = text === '' ? {} : JSON.parse(text) } catch { body = { error: 'bad-json', raw: text.slice(0, 200) } }
@@ -372,6 +418,8 @@ window.__ModuleLoader__.load({
       const [exporting, setExporting] = useState(false)
       const [exportState, setExportState] = useState(null)
       const pollRef = useRef(0)
+      /** Cleared on unmount so an awaited `generate` cannot restart the poll. */
+      const mountedRef = useRef(true)
 
       /** The Session's working directory, read from the catalog. */
       const cwd = useMemo(() => {
@@ -399,8 +447,12 @@ window.__ModuleLoader__.load({
 
       /** Read one job and, for Markdown, fetch its source for the pane. */
       const loadJob = async (jobId) => {
+        // The poll can fire while the panel is closing; a late write would land
+        // on an unmounted component and revive a stale interval.
+        if (!mountedRef.current) return null
         if (cwd === undefined) return null
         const body = await requestJson(`/office-studio/jobs/${jobId}?cwd=${encodeURIComponent(cwd)}`)
+        if (!mountedRef.current) return null
         setJob(body)
         const artifact = body.artifacts?.[0]
         if (artifact !== undefined && /\.(md|markdown)$/i.test(artifact.name)) {
@@ -428,8 +480,17 @@ window.__ModuleLoader__.load({
         setTemplate('blank')
       }, [kind])
 
-      /** Stop any running poll when the view unmounts. */
-      useEffect(() => () => { if (pollRef.current !== 0) clearInterval(pollRef.current) }, [])
+      /**
+       * Stop any running poll when the view unmounts.
+       *
+       * `watch` is started from an awaited `generate`, so it can run after the
+       * panel was closed; the mounted flag keeps a stale interval from writing
+       * state into an unmounted component.
+       */
+      useEffect(() => () => {
+        mountedRef.current = false
+        if (pollRef.current !== 0) clearTimeout(pollRef.current)
+      }, [])
 
       /**
        * Start polling until the job has an artifact and, for Office kinds, its
@@ -439,27 +500,35 @@ window.__ModuleLoader__.load({
        * @param {string} jobKind - document kind, which decides whether a preview is expected.
        */
       const watch = (jobId, jobKind) => {
-        if (pollRef.current !== 0) clearInterval(pollRef.current)
+        if (!mountedRef.current) return
+        if (pollRef.current !== 0) clearTimeout(pollRef.current)
         const started = Date.now()
         const needsPreview = jobKind !== 'md'
         let settledTicks = 0
-        pollRef.current = setInterval(async () => {
+        // One request in flight at a time: a fixed interval would stack requests
+        // behind a slow Host and then apply their answers out of order.
+        const tick = async () => {
+          pollRef.current = 0
+          if (!mountedRef.current) return
           try {
             const body = await loadJob(jobId)
-            if (body === null) return
-            const hasArtifact = (body.artifacts?.length ?? 0) > 0
-            const hasPreview = body.preview !== undefined
-            const done = hasArtifact && (!needsPreview || hasPreview)
-            if (hasArtifact) settledTicks += 1
-            if (done || settledTicks >= 4 || Date.now() - started > PRODUCING_HORIZON_MS) {
-              clearInterval(pollRef.current)
-              pollRef.current = 0
-              void loadJobs()
+            if (!mountedRef.current) return
+            if (body !== null) {
+              const hasArtifact = (body.artifacts?.length ?? 0) > 0
+              const hasPreview = body.preview !== undefined
+              const done = hasArtifact && (!needsPreview || hasPreview)
+              if (hasArtifact) settledTicks += 1
+              if (done || settledTicks >= 4 || Date.now() - started > PRODUCING_HORIZON_MS) {
+                void loadJobs()
+                return
+              }
             }
           } catch {
             // Keep polling: the Host may be mid-write.
           }
-        }, POLL_MS)
+          if (mountedRef.current) pollRef.current = setTimeout(tick, POLL_MS)
+        }
+        pollRef.current = setTimeout(tick, POLL_MS)
       }
 
       /** Ask the Session's agent to produce the document this form describes. */
@@ -490,10 +559,22 @@ window.__ModuleLoader__.load({
             text,
             attachments: [],
             onRetire: (retirement) => {
-              if (retirement?.reason === 'failed') setError(t('error.promptFailed'))
+              if (retirement?.reason === 'failed' && mountedRef.current) setError(t('error.promptFailed'))
             },
           })
-          const result = await officeSession.prompt([{ type: 'text', text }], 'queue', undefined, echo.requestId)
+          // The local echo must be retired if the prompt itself throws, or the
+          // Chat keeps a pending submission that never settles. The admission
+          // round-trip is bounded for the same reason as every other request.
+          let result
+          const admission = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+            ? AbortSignal.timeout(20000)
+            : undefined
+          try {
+            result = await officeSession.prompt([{ type: 'text', text }], 'queue', admission, echo.requestId)
+          } catch (error) {
+            echo.abandon()
+            throw error
+          }
           if (result === undefined || result.ok !== true) {
             echo.abandon()
             throw new Error(result?.error?.message ?? t('error.promptFailed'))
@@ -501,6 +582,10 @@ window.__ModuleLoader__.load({
           setNotice(t('notice.submitted'))
           watch(created.jobId, created.spec?.kind ?? kind)
         } catch (failure) {
+          // The job directory exists but nothing will ever fill it: leave the
+          // pane empty and let the error explain why, instead of showing a
+          // generation that is not running.
+          setJob(null)
           setError(failure instanceof Error ? failure.message : String(failure))
         } finally {
           setBusy(false)
@@ -519,16 +604,31 @@ window.__ModuleLoader__.load({
         }
       }
 
-      /** Ask where to put the file, then copy it there. */
+      /**
+       * Ask where to put the file, then copy it there.
+       *
+       * The suggested folder uses `/` so the same default works on every
+       * platform; the Host creates it when it does not exist yet.
+       */
       const startExport = () => {
         const artifact = job?.artifacts?.[0]
         if (artifact === undefined || cwd === undefined) return
         setExportState({
-          destDir: `${cwd}\\exports`,
+          destDir: `${cwd.replace(/[\\/]+$/, '')}/exports`,
           filename: artifact.name,
           overwrite: false,
         })
       }
+
+      /** Escape closes the export dialog, as it closes every other overlay. */
+      useEffect(() => {
+        if (exportState === null) return undefined
+        const onKeyDown = (event) => {
+          if (event.key === 'Escape') setExportState(null)
+        }
+        document.addEventListener('keydown', onKeyDown)
+        return () => document.removeEventListener('keydown', onKeyDown)
+      }, [exportState])
 
       /** Perform the copy the dialog describes. */
       const confirmExport = async () => {
@@ -587,7 +687,8 @@ window.__ModuleLoader__.load({
             title: t('pane.previewTitle'),
           })
         }
-        return h('div', { className: 'osm-empty' }, emptyPane)
+        return h('div', { className: 'osm-empty' },
+          h('div', { className: 'osm-empty-card' }, DOC_ICON, h('span', null, emptyPane)))
       })()
 
       return h('div', { className: 'osm-root' },
@@ -602,8 +703,11 @@ window.__ModuleLoader__.load({
             }, t(entry.labelKey)))),
           h('span', { className: 'osm-hint' }, t(KINDS.find(entry => entry.id === kind)?.hintKey ?? 'kind.docx.hint'))),
 
-        h('div', { className: 'osm-grid' },
-          h('div', { className: 'osm-form' },
+        h('div', { className: 'osm-form' },
+          h('div', { className: 'osm-form-head' },
+            h('h3', { className: 'osm-form-title' }, t('form.title')),
+            h('span', { className: 'osm-form-sub' }, t('form.sub'))),
+          h('div', { className: 'osm-row' },
             h('label', { className: 'osm-field' },
               h('span', { className: 'osm-label' }, t('field.title')),
               h('input', {
@@ -619,44 +723,44 @@ window.__ModuleLoader__.load({
                 options: TEMPLATES[kind] ?? ['blank'],
                 labelOf: id => t(`template.${id}`),
                 onChange: id => { setTemplate(id) },
-              })),
-            h('label', { className: 'osm-field' },
-              h('span', { className: 'osm-label' }, t('field.requirement')),
-              h('textarea', {
-                className: 'osm-textarea',
-                value: requirement,
-                placeholder: t('field.requirement.placeholder'),
-                onChange: event => { setRequirement(event.target.value) },
-              })),
-            h('div', { className: 'osm-actions' },
-              h('button', {
-                type: 'button',
-                className: 'osm-primary',
-                disabled: busy,
-                onClick: () => { void generate() },
-              }, busy ? t('action.generating') : t('action.generate')),
-              artifact !== undefined
-                ? h('button', { type: 'button', className: 'osm-ghost', onClick: startExport }, t('action.export'))
-                : null),
-            notice === '' ? null : h('div', { className: 'osm-status' }, notice),
-            error === '' ? null : h('div', { className: 'osm-error' }, error),
-            jobs.length === 0 ? null : h('div', { className: 'osm-jobs' },
-              h('span', { className: 'osm-label' }, t('jobs.title')),
-              jobs.slice(0, 12).map(record => h('button', {
-                key: record.jobId,
-                type: 'button',
-                className: 'osm-job',
-                'data-active': job?.jobId === record.jobId,
-                onClick: () => { void openJob(record.jobId) },
-              },
-              h('span', null, record.spec?.title ?? record.spec?.target ?? record.jobId),
-              h('span', { className: 'osm-job-time' }, clockOf(record.spec?.createdAt)))))),
+              }))),
+          h('label', { className: 'osm-field' },
+            h('span', { className: 'osm-label' }, t('field.requirement')),
+            h('textarea', {
+              className: 'osm-textarea',
+              value: requirement,
+              placeholder: t('field.requirement.placeholder'),
+              onChange: event => { setRequirement(event.target.value) },
+            })),
+          h('div', { className: 'osm-actions' },
+            h('button', {
+              type: 'button',
+              className: 'osm-primary',
+              disabled: busy,
+              onClick: () => { void generate() },
+            }, busy ? t('action.generating') : t('action.generate')),
+            artifact !== undefined
+              ? h('button', { type: 'button', className: 'osm-ghost', onClick: startExport }, t('action.export'))
+              : null),
+          notice === '' ? null : h('div', { className: 'osm-status' }, notice),
+          error === '' ? null : h('div', { className: 'osm-error' }, error),
+          jobs.length === 0 ? null : h('div', { className: 'osm-jobs' },
+            h('span', { className: 'osm-label' }, t('jobs.title')),
+            jobs.slice(0, 12).map(record => h('button', {
+              key: record.jobId,
+              type: 'button',
+              className: 'osm-job',
+              'data-active': job?.jobId === record.jobId,
+              onClick: () => { void openJob(record.jobId) },
+            },
+            h('span', null, record.spec?.title ?? record.spec?.target ?? record.jobId),
+            h('span', { className: 'osm-job-time' }, clockOf(record.spec?.createdAt)))))),
 
-          h('div', { className: 'osm-pane' },
-            h('div', { className: 'osm-pane-head' },
-              h('span', null, spec?.target ?? t('pane.title')),
-              artifact === undefined ? null : h('span', { className: 'osm-job-time' }, formatBytes(artifact.size))),
-            h('div', { className: 'osm-pane-body' }, pane))),
+        h('div', { className: 'osm-pane' },
+          h('div', { className: 'osm-pane-head' },
+            h('span', null, spec?.target ?? t('pane.title')),
+            artifact === undefined ? null : h('span', { className: 'osm-job-time' }, formatBytes(artifact.size))),
+          h('div', { className: 'osm-pane-body' }, pane)),
 
         exportState === null ? null : h('div', { className: 'osm-dialog-mask', onClick: () => { if (!exporting) setExportState(null) } },
           h('div', { className: 'osm-dialog', onClick: event => { event.stopPropagation() } },
@@ -689,6 +793,10 @@ window.__ModuleLoader__.load({
 
     const zh = {
       'view.title': '制作文件',
+      'tab.title': '制作文件',
+      'tab.open': '打开制作文件面板',
+      'guide.title': '制作文件',
+      'guide.description': '生成 Word / Excel / PPT / Markdown',
       'kind.docx': 'Word 文档',
       'kind.docx.hint': '生成 .docx，适合报告、纪要、合同',
       'kind.xlsx': 'Excel 表格',
@@ -698,6 +806,8 @@ window.__ModuleLoader__.load({
       'kind.md': 'Markdown',
       'kind.md.hint': '生成 .md，纯文本、可版本管理',
       'field.title': '标题',
+      'form.title': '需求',
+      'form.sub': '选类型 · 填要求',
       'field.title.placeholder': '例如：第 49 周项目周报',
       'field.template': '模板',
       'field.requirement': '具体要求',
@@ -740,6 +850,10 @@ window.__ModuleLoader__.load({
 
     const en = {
       'view.title': 'Make a document',
+      'tab.title': 'Make a document',
+      'tab.open': 'Open the document desk',
+      'guide.title': 'Make a document',
+      'guide.description': 'Word / Excel / Slides / Markdown',
       'kind.docx': 'Word',
       'kind.docx.hint': 'Produces .docx — reports, minutes, contracts',
       'kind.xlsx': 'Excel',
@@ -749,6 +863,8 @@ window.__ModuleLoader__.load({
       'kind.md': 'Markdown',
       'kind.md.hint': 'Produces .md — plain text, version-friendly',
       'field.title': 'Title',
+      'form.title': 'Request',
+      'form.sub': 'Type · what it must say',
       'field.title.placeholder': 'e.g. Week 49 project report',
       'field.template': 'Template',
       'field.requirement': 'What it must contain',
@@ -790,7 +906,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'sessions'],
+      inject: ['slots', 'locale', 'sessions', 'sidebarRightTabs', 'sidebarRight'],
       apply(ctx) {
         const t = ctx.locale.bind(NS)
 
@@ -804,12 +920,32 @@ window.__ModuleLoader__.load({
           return () => { style.remove() }
         }, 'office-studio: styles')
 
-        ctx.slots.inject('conversation.view', () => ctx.slots.register({
-          name: 'conversation.view',
-          id: 'office',
-          order: 50,
+        // The desk is a right-Sidebar tab, not a `conversation.view`. A view tab
+        // makes the shell unmount the Chat when it opens, and mounting Chat again
+        // rebuilds the whole transcript — seconds on a long Session. The right
+        // column leaves the Chat mounted, so opening the desk costs nothing and
+        // the conversation stays visible beside it.
+        ctx.effect(() => ctx.sidebarRightTabs.register({
+          id: TAB_ID,
+          kind: TAB_KIND,
+          title: () => t('tab.title'),
+          // Also offered as a card on the column's guide page, so the desk is
+          // reachable without hunting for the header button.
+          guide: [{
+            id: 'desk',
+            order: 30,
+            title: () => t('guide.title'),
+            description: () => t('guide.description'),
+          }],
+          // Keep the desk mounted while the column is collapsed so a generation
+          // that is already running keeps reporting instead of restarting.
+          keepMounted: true,
+        }), 'office-studio: sidebar tab type')
+
+        ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
+          name: 'sidebar.right.pane.tab',
+          key: TAB_ID,
           locale: NS,
-          label: () => t('view.title'),
           inject: (sessionId) => {
             const binding = ctx.sessions.binding(sessionId)
             return {
@@ -819,6 +955,26 @@ window.__ModuleLoader__.load({
             }
           },
         }, OfficeStudioView))
+
+        // The entry point: the conversation header's utilities seat, beside the
+        // buttons it visually belongs to. Opens (or reveals) the desk tab.
+        ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({
+          name: 'conversation.session.header.utilities',
+          id: 'office-studio',
+          order: 6,
+          locale: NS,
+          inject: () => ({
+            openDesk: () => { ctx.sidebarRight.openTab(TAB_KIND) },
+          }),
+        }, function OfficeHeaderButton(props) {
+          return h('button', {
+            type: 'button',
+            className: 'osm-header-button',
+            title: props.t('tab.open'),
+            'aria-label': props.t('tab.open'),
+            onClick: () => { props.openDesk() },
+          }, DOC_ICON)
+        }))
       },
     }
   },

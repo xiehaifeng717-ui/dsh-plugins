@@ -1,6 +1,6 @@
 {
   "name": "@xiehaifeng717-ui/office-studio",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "A document-making tab for DSH: fill in what you need, the Session's agent builds a Word/Excel/PowerPoint/Markdown file with the Office skills, preview it inline, then export it where you choose.",
@@ -29,7 +29,8 @@
       "inject": [
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-api-session-controller",
-        "@deepseek-ai/dsh-client-ui-conversation"
+        "@deepseek-ai/dsh-client-ui-conversation",
+      "@deepseek-ai/dsh-client-ui-sidebar-right"
       ]
     }
   }
