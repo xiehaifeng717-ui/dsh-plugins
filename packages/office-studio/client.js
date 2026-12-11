@@ -10,6 +10,7 @@ window.__ModuleLoader__.load({
   id: '@xiehaifeng717-ui/office-studio',
   factory(require) {
     const React = require('react')
+    const { createPortal } = require('react-dom')
     const { useEffect, useMemo, useRef, useState } = React
     const h = React.createElement
     const NS = 'office-studio'
@@ -40,6 +41,9 @@ window.__ModuleLoader__.load({
     /** Give up describing a job as "producing" after this long without output. */
     const PRODUCING_HORIZON_MS = 30 * 60 * 1000
 
+    /** Once the document exists, keep polling this long for its preview.pdf. */
+    const PREVIEW_GRACE_MS = 2 * 60 * 1000
+
     const CSS = [
       // ---- design tokens -------------------------------------------------
       // The desk deliberately owns a solid, self-consistent surface instead of
@@ -48,8 +52,9 @@ window.__ModuleLoader__.load({
       // form controls translucent and lets a wallpaper show through text. One
       // radius scale (8 for controls, 12 for panels) and one border colour keep
       // the control and its popup reading as the same component.
-      '.osm-root{--osm-r:8px;--osm-surface:#ffffff;--osm-surface-2:#f3f4f6;--osm-surface-3:#e9ebef;--osm-ink:#1f2328;--osm-ink-2:#59626d;--osm-line:rgba(16,24,40,.14);--osm-accent:#3d6ef2;--osm-accent-ink:#ffffff;box-sizing:border-box;width:100%;height:100%;min-height:0;overflow-y:auto;padding:12px 12px 14px;display:flex;flex-direction:column;gap:12px;color:var(--osm-ink);font-size:13px;line-height:1.5}',
-      'body[data-ds-dark-theme] .osm-root{--osm-surface:#232329;--osm-surface-2:#2c2c34;--osm-surface-3:#35353e;--osm-ink:#e7e9ec;--osm-ink-2:#a7aeb8;--osm-line:rgba(255,255,255,.16);--osm-accent:#5b83f5;--osm-accent-ink:#ffffff}',
+      '.osm-root,.osm-zoom{--osm-r:8px;--osm-surface:#ffffff;--osm-surface-2:#f3f4f6;--osm-surface-3:#e9ebef;--osm-ink:#1f2328;--osm-ink-2:#59626d;--osm-line:rgba(16,24,40,.14);--osm-accent:#3d6ef2;--osm-accent-ink:#ffffff}',
+      'body[data-ds-dark-theme] .osm-root,body[data-ds-dark-theme] .osm-zoom{--osm-surface:#232329;--osm-surface-2:#2c2c34;--osm-surface-3:#35353e;--osm-ink:#e7e9ec;--osm-ink-2:#a7aeb8;--osm-line:rgba(255,255,255,.16);--osm-accent:#5b83f5;--osm-accent-ink:#ffffff}',
+      '.osm-root{box-sizing:border-box;width:100%;height:100%;min-height:0;overflow-y:auto;padding:12px 12px 14px;display:flex;flex-direction:column;gap:12px;color:var(--osm-ink);font-size:13px;line-height:1.5}',
       // ---- header --------------------------------------------------------
       '.osm-head{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center}',
       '.osm-kinds{display:flex;flex-wrap:wrap;gap:6px}',
@@ -106,6 +111,18 @@ window.__ModuleLoader__.load({
       '.osm-pane{display:flex;flex-direction:column;flex:1;min-height:220px;border:1px solid var(--osm-line);border-radius:12px;overflow:hidden;background:var(--osm-surface)}',
       '.osm-pane-head{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--osm-line);background:var(--osm-surface-2);color:var(--osm-ink-2);font-size:12px}',
       '.osm-pane-body{flex:1;min-height:240px;position:relative;overflow:auto;background:var(--osm-surface)}',
+      '.osm-pane-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      // Preview expanded to the whole window. Deliberately no toolbar: the point
+      // is "this preview, bigger", so the only chrome is a floating close button.
+      '.osm-icon-button{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:24px;height:24px;padding:0;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--osm-ink-2);cursor:pointer;flex:none}',
+      '@media (hover:hover){.osm-icon-button:hover{background:var(--osm-surface-3);color:var(--osm-ink)}}',
+      '.osm-icon-button svg{width:14px;height:14px}',
+      '.osm-zoom{position:fixed;inset:0;z-index:1200;background:var(--osm-surface);color:var(--osm-ink)}',
+      '.osm-zoom-body{position:absolute;inset:0;overflow:auto;background:var(--osm-surface)}',
+      '.osm-zoom-body .osm-md{max-width:980px}',
+      '.osm-zoom-close{position:absolute;top:14px;right:14px;z-index:2;width:30px;height:30px;border-radius:8px;border:1px solid var(--osm-line);background:var(--osm-surface);color:var(--osm-ink);box-shadow:0 6px 18px rgba(0,0,0,.18)}',
+      '@media (hover:hover){.osm-zoom-close:hover{background:var(--osm-surface-2);color:var(--osm-ink)}}',
+      '.osm-zoom-close svg{width:15px;height:15px}',
       '.osm-frame{width:100%;height:100%;min-height:420px;border:0;background:#fff}',
       '.osm-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center}',
       '.osm-empty-card{display:flex;flex-direction:column;align-items:center;gap:12px;max-width:360px;padding:30px 28px;border:1px dashed var(--osm-line);border-radius:12px;color:var(--osm-ink-2);font-size:12px;line-height:1.6}',
@@ -131,7 +148,7 @@ window.__ModuleLoader__.load({
       '@media (hover:hover){.osm-job:hover{background:var(--osm-surface-2)}}',
       '.osm-job-time{margin-left:auto;color:var(--osm-ink-2);font-variant-numeric:tabular-nums}',
       // ---- export dialog -------------------------------------------------
-      '.osm-dialog-mask{position:fixed;inset:0;z-index:1100;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.42)}',
+      '.osm-dialog-mask{position:fixed;inset:0;z-index:1300;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.42)}',
       '.osm-dialog{box-sizing:border-box;width:min(520px,calc(100vw - 48px));display:flex;flex-direction:column;gap:10px;padding:18px;border:1px solid var(--osm-line);border-radius:12px;background:var(--osm-surface);box-shadow:0 24px 60px rgba(0,0,0,.32)}',
       '.osm-dialog h3{margin:0;font-size:14px;color:var(--osm-ink)}',
       '.osm-check{display:flex;align-items:center;gap:6px;color:var(--osm-ink-2);font-size:12px;cursor:pointer}',
@@ -155,6 +172,24 @@ window.__ModuleLoader__.load({
     h('path', { d: 'M9 15.5h6' }),
     h('path', { d: 'M9 18h3.5' }))
 
+    /** Expand-to-window glyph. */
+    const EXPAND_ICON = h('svg', {
+      viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8,
+      strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+    },
+    h('path', { d: 'M9 4H4v5' }),
+    h('path', { d: 'M15 4h5v5' }),
+    h('path', { d: 'M15 20h5v-5' }),
+    h('path', { d: 'M9 20H4v-5' }))
+
+    /** Close glyph for the expanded overlay. */
+    const CLOSE_ICON = h('svg', {
+      viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8,
+      strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+    },
+    h('path', { d: 'M6 6l12 12' }),
+    h('path', { d: 'M18 6L6 18' }))
+
     /**
      * Escape text for safe inline HTML.
      * @param {string} value - raw text.
@@ -166,6 +201,22 @@ window.__ModuleLoader__.load({
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;')
+    }
+
+    /**
+     * Keep a link target from becoming script.
+     *
+     * The source is already HTML-escaped, so this only rejects schemes that
+     * execute when clicked. Relative paths and fragments stay usable; anything
+     * else falls back to `#`.
+     * @param {string} href - escaped link target.
+     * @returns {string} an allowed target or `#`.
+     */
+    function safeHref(href) {
+      const value = String(href).trim()
+      return /^(https?:|mailto:)/i.test(value) || /^(#|\/|\.\.?\/)/.test(value)
+        ? value
+        : '#'
     }
 
     /**
@@ -189,7 +240,8 @@ window.__ModuleLoader__.load({
         .replace(/`([^`]+)`/g, '<code>$1</code>')
         .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
         .replace(/(^|[^*])\*([^*]+)\*/g, '$1<em>$2</em>')
-        .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noreferrer">$1</a>')
+        .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (match, text, href) =>
+          `<a href="${safeHref(href)}" target="_blank" rel="noopener noreferrer">${text}</a>`)
 
       const flushParagraph = () => {
         if (paragraph.length === 0) return
@@ -417,6 +469,8 @@ window.__ModuleLoader__.load({
       const [notice, setNotice] = useState('')
       const [exporting, setExporting] = useState(false)
       const [exportState, setExportState] = useState(null)
+      const [expanded, setExpanded] = useState(false)
+      const zoomCloseRef = useRef(null)
       const pollRef = useRef(0)
       /** Cleared on unmount so an awaited `generate` cannot restart the poll. */
       const mountedRef = useRef(true)
@@ -495,7 +549,8 @@ window.__ModuleLoader__.load({
       /**
        * Start polling until the job has an artifact and, for Office kinds, its
        * preview. The agent writes the document first and converts it right
-       * after, so stopping on the first artifact would miss the preview.
+       * after, so stopping on the first artifact would miss the preview; a
+       * preview that never arrives ends after `PREVIEW_GRACE_MS`.
        * @param {string} jobId - job to watch.
        * @param {string} jobKind - document kind, which decides whether a preview is expected.
        */
@@ -504,7 +559,7 @@ window.__ModuleLoader__.load({
         if (pollRef.current !== 0) clearTimeout(pollRef.current)
         const started = Date.now()
         const needsPreview = jobKind !== 'md'
-        let settledTicks = 0
+        let artifactSeenAt = 0
         // One request in flight at a time: a fixed interval would stack requests
         // behind a slow Host and then apply their answers out of order.
         const tick = async () => {
@@ -517,8 +572,13 @@ window.__ModuleLoader__.load({
               const hasArtifact = (body.artifacts?.length ?? 0) > 0
               const hasPreview = body.preview !== undefined
               const done = hasArtifact && (!needsPreview || hasPreview)
-              if (hasArtifact) settledTicks += 1
-              if (done || settledTicks >= 4 || Date.now() - started > PRODUCING_HORIZON_MS) {
+              if (hasArtifact && artifactSeenAt === 0) artifactSeenAt = Date.now()
+              // A slow Office conversion can take longer than a few ticks; keep
+              // asking for the preview until the grace window closes instead of
+              // dropping it six seconds after the document appears.
+              const previewTimedOut = needsPreview && hasArtifact && !hasPreview
+                && Date.now() - artifactSeenAt > PREVIEW_GRACE_MS
+              if (done || previewTimedOut || Date.now() - started > PRODUCING_HORIZON_MS) {
                 void loadJobs()
                 return
               }
@@ -598,7 +658,14 @@ window.__ModuleLoader__.load({
         setNotice('')
         try {
           const body = await loadJob(jobId)
-          if (body !== null && body.artifacts?.length === 0) watch(jobId, body.spec?.kind ?? 'docx')
+          if (body !== null) {
+            const kind = body.spec?.kind ?? 'docx'
+            const noArtifact = (body.artifacts?.length ?? 0) === 0
+            const createdAt = body.spec?.createdAt
+            const recent = Number.isFinite(createdAt) && Date.now() - createdAt < PRODUCING_HORIZON_MS
+            const noPreview = kind !== 'md' && body.preview === undefined
+            if (noArtifact || (recent && noPreview)) watch(jobId, kind)
+          }
         } catch (failure) {
           setError(failure instanceof Error ? failure.message : String(failure))
         }
@@ -629,6 +696,31 @@ window.__ModuleLoader__.load({
         document.addEventListener('keydown', onKeyDown)
         return () => document.removeEventListener('keydown', onKeyDown)
       }, [exportState])
+
+      /**
+       * The expanded preview covers the window: Escape closes it, the page under
+       * it must not scroll, and focus moves to its close button so the keyboard
+       * user is inside the overlay.
+       */
+      useEffect(() => {
+        if (!expanded) return undefined
+        const onKeyDown = (event) => {
+          if (event.key === 'Escape') setExpanded(false)
+        }
+        document.addEventListener('keydown', onKeyDown)
+        const previousOverflow = document.body.style.overflow
+        document.body.style.overflow = 'hidden'
+        if (zoomCloseRef.current !== null) zoomCloseRef.current.focus()
+        return () => {
+          document.removeEventListener('keydown', onKeyDown)
+          document.body.style.overflow = previousOverflow
+        }
+      }, [expanded])
+
+      /** A different job leaves nothing worth keeping expanded. */
+      useEffect(() => {
+        setExpanded(false)
+      }, [job?.jobId])
 
       /** Perform the copy the dialog describes. */
       const confirmExport = async () => {
@@ -690,6 +782,10 @@ window.__ModuleLoader__.load({
         return h('div', { className: 'osm-empty' },
           h('div', { className: 'osm-empty-card' }, DOC_ICON, h('span', null, emptyPane)))
       })()
+
+      /** Only real preview content is worth putting on a full window. */
+      const canExpand = artifact !== undefined
+        && (previewName !== undefined || /\.(md|markdown)$/i.test(artifact.name))
 
       return h('div', { className: 'osm-root' },
         h('div', { className: 'osm-head' },
@@ -758,9 +854,44 @@ window.__ModuleLoader__.load({
 
         h('div', { className: 'osm-pane' },
           h('div', { className: 'osm-pane-head' },
-            h('span', null, spec?.target ?? t('pane.title')),
-            artifact === undefined ? null : h('span', { className: 'osm-job-time' }, formatBytes(artifact.size))),
-          h('div', { className: 'osm-pane-body' }, pane)),
+            h('span', { className: 'osm-pane-title' }, spec?.target ?? t('pane.title')),
+            artifact === undefined ? null : h('span', { className: 'osm-job-time' }, formatBytes(artifact.size)),
+            canExpand
+              ? h('button', {
+                type: 'button',
+                className: 'osm-icon-button',
+                title: t('pane.expand'),
+                'aria-label': t('pane.expand'),
+                onClick: () => { setExpanded(true) },
+              }, EXPAND_ICON)
+              : null),
+          h('div', { className: 'osm-pane-body' },
+            expanded
+              ? h('div', { className: 'osm-empty' },
+                h('div', { className: 'osm-empty-card' }, DOC_ICON, h('span', null, t('pane.expandedHint'))))
+              : pane)),
+
+        // The expanded preview is portalled so the sidebar's own overflow cannot
+        // clip it, and it is the only place the content is rendered while open,
+        // so a PDF is never mounted twice.
+        expanded && canExpand
+          ? createPortal(h('div', {
+            className: 'osm-zoom',
+            role: 'dialog',
+            'aria-modal': 'true',
+            'aria-label': t('pane.previewTitle'),
+            title: spec?.target ?? t('pane.title'),
+          },
+          h('div', { className: 'osm-zoom-body' }, pane),
+          h('button', {
+            type: 'button',
+            className: 'osm-icon-button osm-zoom-close',
+            ref: zoomCloseRef,
+            title: t('pane.close'),
+            'aria-label': t('pane.close'),
+            onClick: () => { setExpanded(false) },
+          }, CLOSE_ICON)), document.body)
+          : null,
 
         exportState === null ? null : h('div', { className: 'osm-dialog-mask', onClick: () => { if (!exporting) setExportState(null) } },
           h('div', { className: 'osm-dialog', onClick: event => { event.stopPropagation() } },
@@ -832,6 +963,9 @@ window.__ModuleLoader__.load({
       'pane.producing': '正在生成，通常需要几十秒…',
       'pane.noPreview': '已生成，但没有预览文件。可以直接导出。',
       'pane.previewTitle': '文档预览',
+      'pane.expand': '最大化预览',
+      'pane.close': '关闭最大化预览',
+      'pane.expandedHint': '预览已在最大化窗口打开',
       'jobs.title': '最近生成',
       'notice.submitted': '已把需求发给当前会话，正在生成…',
       'notice.exported': '已导出到 {path}',
@@ -889,6 +1023,9 @@ window.__ModuleLoader__.load({
       'pane.producing': 'Generating — this usually takes under a minute…',
       'pane.noPreview': 'Generated without a preview file. You can still export it.',
       'pane.previewTitle': 'Document preview',
+      'pane.expand': 'Maximize preview',
+      'pane.close': 'Close the maximized preview',
+      'pane.expandedHint': 'The preview is open in the maximized window',
       'jobs.title': 'Recent',
       'notice.submitted': 'Sent to this Session — generating now…',
       'notice.exported': 'Exported to {path}',
