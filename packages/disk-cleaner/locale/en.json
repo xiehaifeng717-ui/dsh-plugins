@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Disk cleaner",
+    "description": "A permission-gated disk cleanup panel in the Session right sidebar. It scans a folder for large files read-only, then moves or permanently deletes only the files you select and confirm again. The panel is transparent and follows the DSH theme; the plugin exposes no file-operation tool to the agent, and every scan or operation starts from the panel. Volume-root files, system directories, and the DSH configuration directory are refused, and each operation plan expires in 2 minutes and runs only once."
+  }
+}

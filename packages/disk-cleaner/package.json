@@ -1,0 +1,40 @@
+{
+  "name": "@xiehaifeng717-ui/disk-cleaner",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A permission-gated disk cleanup tab in the DSH right sidebar: scan a folder for large files, then move or permanently delete only the files you explicitly confirm.",
+  "license": "MIT",
+  "engines": { "dsh": "^0.2.2-rc.5" },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/xiehaifeng717-ui/dsh-plugins.git",
+    "directory": "packages/disk-cleaner"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "README.md",
+    "locale/*.json",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ]
+    }
+  }
+}
