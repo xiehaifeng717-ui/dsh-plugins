@@ -654,7 +654,12 @@ window.__ModuleLoader__.load({
             const payload = await response.json()
             if (cancelled) return
             if (payload?.source === 'account' && payload.days !== null && typeof payload.days === 'object') {
-              setAccount({ status: 'account', days: payload.days })
+              setAccount({
+                status: 'account',
+                days: payload.days,
+                partial: payload.partial === true,
+                missingMonths: Array.isArray(payload.missingMonths) ? payload.missingMonths : [],
+              })
             } else if (payload?.source === 'signed-out' || payload?.source === 'unavailable') {
               setAccount({ status: 'local', days: null })
             } else {
@@ -751,8 +756,13 @@ window.__ModuleLoader__.load({
         })),
       ]
 
+      const missingMonths = account.status === 'account' && account.partial === true
+        ? (account.missingMonths ?? [])
+        : []
       const sourceNote = account.status === 'account'
-        ? t('activity.sourceAccount')
+        ? (missingMonths.length > 0
+            ? `${t('activity.sourceAccount')} ${t('activity.partial', { months: missingMonths.length })}`
+            : t('activity.sourceAccount'))
         : account.status === 'loading'
           ? t('activity.sourceLoading')
           : t('activity.sourceLocal')
@@ -784,10 +794,13 @@ window.__ModuleLoader__.load({
                 months,
                 weekdays,
                 cells)),
-            h('p', { className: 'ta-note' },
-              stats.total === 0
-                ? `${t('activity.empty')} · ${sourceNote}`
-                : sourceNote))),
+            h('p', {
+              className: 'ta-note',
+              title: missingMonths.length > 0 ? missingMonths.join(', ') : undefined,
+            },
+            stats.total === 0
+              ? `${t('activity.empty')} · ${sourceNote}`
+              : sourceNote))),
         tip === null ? null : createPortal(
           h('div', {
             className: `ta-tip${tip.below ? ' ta-tip-below' : ''}`,
@@ -831,6 +844,7 @@ window.__ModuleLoader__.load({
       'activity.empty': '最近 365 天还没有 Token 记录',
       'activity.sourceLoading': '正在读取 DeepSeek 账户用量…',
       'activity.sourceAccount': '数据来自 DeepSeek 平台账户，包含所有设备；平台当天的汇总可能略有延迟。',
+      'activity.partial': '其中 {months} 个月读取失败，统计可能偏低。',
       'activity.sourceLocal': '账户用量暂不可用，当前仅显示本机会话；请确认已登录 DeepSeek 账户。',
       'activity.noTokens': '无记录',
     }
@@ -868,6 +882,7 @@ window.__ModuleLoader__.load({
       'activity.empty': 'No token records in the last 365 days',
       'activity.sourceLoading': 'Loading account-wide usage…',
       'activity.sourceAccount': 'Account-wide usage from the DeepSeek Platform, covering all devices; the Platform may lag slightly for today.',
+      'activity.partial': '{months} month(s) failed to load; totals may be low.',
       'activity.sourceLocal': 'Account-wide usage is unavailable; showing this machine\'s Sessions only. Sign in to DeepSeek and try again.',
       'activity.noTokens': 'No records',
     }

@@ -38,6 +38,7 @@
 - 月度响应为 `data.biz_data.days[].data[].usage[]`，每项形如 `{ type, amount }`。Token 统计只累加 `PROMPT_TOKEN`、`PROMPT_CACHE_HIT_TOKEN`、`PROMPT_CACHE_MISS_TOKEN`、`RESPONSE_TOKEN`；`REQUEST` 是请求次数，不计入 Token。
 - 最近 365 天按月份并行读取 13 个月，日期键 `YYYY-MM-DD` 按平台日桶；Host 缓存 10 分钟。
 - 令牌只留在 Host 的 `/dsh-calendar/account-usage` 路由内部，不进入页面、不写日志；路由只返回每日 Token 合计。
+- 单月读取失败会重试一次；仍失败时响应带 `partial: true` 与 `missingMonths`，页面提示统计可能偏低，且该结果只缓存 1 分钟（完整结果缓存 10 分钟）。`PROMPT_TOKEN` 目前恒为 0，因此四类相加不会重复计数；如果平台改为把它填成输入总量，需要重新核对去重规则。
 - 端点与响应形态的公开旁证：[CodexBar DeepSeek 数据源](https://github.com/steipete/CodexBar/blob/main/docs/deepseek.md)（`usage/by_api_key/amount` 与 `usage/amount` 的月度回退）。
 
 ### 本机回退

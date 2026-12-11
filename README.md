@@ -10,7 +10,7 @@
 |---|---|---|---|
 | [office-studio](packages/office-studio) | 0.2.0 | 会话**右侧栏**的文档制作台：填需求 → 当前会话的 agent 用 Office 技能生成 Word/Excel/PowerPoint/Markdown → 内嵌预览 → 导出时选路径 | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/office-studio` |
 | [usage-billing](packages/usage-billing) | 2.1.0 | 输入框 Token 用量弹窗的峰谷计价（RMB / USD），以及侧栏每个会话的花费徽标 | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/usage-billing` |
-| [dsh-calendar](packages/dsh-calendar) | 1.6.7 | 日历 + 滚动 365 天 Token 活动热力图（含账户级 Platform 用量） | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/dsh-calendar` |
+| [dsh-calendar](packages/dsh-calendar) | 1.6.8 | 日历 + 滚动 365 天 Token 活动热力图（含账户级 Platform 用量） | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/dsh-calendar` |
 
 ## 安装
 
@@ -76,7 +76,7 @@ dsh plugin --profile desktop add link:/e/dsh/dsh_workspace/dsh-plugins/packages/
 - 每个插件的 `package.json` 必须包含 `engines.dsh`、`license`、`repository.directory`
 - 不使用 `workspace:*` 依赖，保证 GitHub 直装可用
 - 提交信息用 `feat(<插件>): ...` / `fix(<插件>): ...`
-- 每个插件独立打 tag，格式 `<插件名>-v<版本>`，例如 `dsh-calendar-v1.6.7`
+- 每个插件独立打 tag，格式 `<插件名>-v<版本>`，例如 `dsh-calendar-v1.6.8`
 
 ## 新插件开工检查清单
 

@@ -198,6 +198,9 @@ const ACCOUNT_FAILURE_TTL_MS = 60 * 1000
 /** Last account usage result, including failures, so page mounts share one read. */
 let accountUsageCache
 
+/** A non-forced read currently in flight, shared by concurrent page mounts. */
+let accountUsageInFlight
+
 /**
  * The Beijing calendar date of now.
  * @returns {{year: number, month: number, day: number}} month is zero-based.
@@ -244,15 +247,54 @@ async function resolveAccountSession(ctx) {
 }
 
 /**
+ * Read one month of Platform usage, retrying a transient failure once.
+ *
+ * A month is a hard unit for the year total: if it is dropped, the page shows a
+ * lower number with no hint that anything is missing. One immediate retry costs
+ * a few hundred milliseconds and absorbs the common dropped-connection case.
+ * @param {string} origin - Platform origin.
+ * @param {Record<string, string>} headers - request headers including the grant.
+ * @param {number} year - Gregorian year.
+ * @param {number} monthIndex - zero-based month.
+ * @returns {Promise<object>} `data.biz_data` of the monthly response.
+ */
+async function fetchMonthUsage(origin, headers, year, monthIndex) {
+  let lastError
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const response = await fetch(
+        `${origin}/api/v0/usage/amount?month=${monthIndex + 1}&year=${year}`,
+        { headers, signal: AbortSignal.timeout(15_000) },
+      )
+      if (!response.ok) throw new Error(`platform usage HTTP ${response.status}`)
+      const body = await response.json()
+      if (body?.data?.biz_code !== 0) throw new Error(`platform usage biz ${String(body?.data?.biz_code)}`)
+      return body.data.biz_data
+    } catch (error) {
+      lastError = error
+      if (attempt === 0) await new Promise(resolve => { setTimeout(resolve, 400) })
+    }
+  }
+  throw lastError
+}
+
+/** `YYYY-MM` label for one month in the 365-day window. */
+function monthLabel(year, monthIndex) {
+  return `${year}-${String(monthIndex + 1).padStart(2, '0')}`
+}
+
+/**
  * Read the account-wide daily token usage for one resolved Platform session.
  *
  * The DSH account grant is carried as `x-dsh-auth-token` (the same header the
  * account service uses); the monthly amount endpoint yields per-day token
  * buckets across every device and API key of the signed-in account. The
- * 365-day window is read one month at a time; a failed month is skipped rather
- * than discarding the rest of the year.
+ * 365-day window is read one month at a time; a failed month does not discard
+ * the rest of the year, but it is reported back as `partial` + `missingMonths`
+ * so the page can warn instead of presenting a quietly smaller total.
  * @param {object} session - Platform session from `getPlatformSession`.
- * @returns {Promise<{source: string, days?: Record<string, number>, updatedAt?: number}>}
+ * @returns {Promise<{source: string, days?: Record<string, number>, updatedAt?: number,
+ *   partial?: boolean, missingMonths?: string[]}>}
  */
 async function fetchAccountUsageFromSession(session) {
   const origin = typeof session.origin === 'string' && session.origin.length > 0
@@ -287,15 +329,8 @@ async function fetchAccountUsageFromSession(session) {
   }
   const results = await Promise.all(months.map(async ({ year: monthYear, month: monthIndex }) => {
     try {
-      const response = await fetch(
-        `${origin}/api/v0/usage/amount?month=${monthIndex + 1}&year=${monthYear}`,
-        { headers, signal: AbortSignal.timeout(15_000) },
-      )
-      if (!response.ok) throw new Error(`platform usage HTTP ${response.status}`)
-      const body = await response.json()
-      if (body?.data?.biz_code !== 0) throw new Error(`platform usage biz ${String(body?.data?.biz_code)}`)
-      const biz = body.data.biz_data
-      for (const day of biz.days ?? []) {
+      const biz = await fetchMonthUsage(origin, headers, monthYear, monthIndex)
+      for (const day of biz?.days ?? []) {
         if (typeof day.date !== 'string' || day.date < startKey || day.date > endKey) continue
         let total = 0
         for (const entry of day.data ?? []) {
@@ -307,15 +342,20 @@ async function fetchAccountUsageFromSession(session) {
         }
         if (total > 0) days[day.date] = (days[day.date] ?? 0) + total
       }
-      return true
+      return { ok: true, month: monthLabel(monthYear, monthIndex) }
     } catch {
       // Keep the other months; a single failed month is not a failed year.
-      return false
+      return { ok: false, month: monthLabel(monthYear, monthIndex) }
     }
   }))
-  const succeeded = results.filter(Boolean).length
-  if (succeeded === 0) return { source: 'error' }
-  return { source: 'account', days, updatedAt: Date.now() }
+  const missingMonths = results.filter(result => !result.ok).map(result => result.month)
+  if (missingMonths.length === results.length) return { source: 'error' }
+  return {
+    source: 'account',
+    days,
+    updatedAt: Date.now(),
+    ...(missingMonths.length > 0 ? { partial: true, missingMonths } : {}),
+  }
 }
 
 /**
@@ -345,22 +385,38 @@ async function readAccountUsage(ctx, force = false) {
   const key = resolved.session.userId ?? resolved.session.token
   const now = Date.now()
   if (!force && accountUsageCache !== undefined && accountUsageCache.key === key) {
-    const ttl = accountUsageCache.payload.source === 'account'
-      ? ACCOUNT_SUCCESS_TTL_MS
-      : ACCOUNT_FAILURE_TTL_MS
+    // A partial year retries on the failure window instead of pinning the
+    // smaller total for ten minutes.
+    const complete = accountUsageCache.payload.source === 'account'
+      && accountUsageCache.payload.partial !== true
+    const ttl = complete ? ACCOUNT_SUCCESS_TTL_MS : ACCOUNT_FAILURE_TTL_MS
     if (now - accountUsageCache.at < ttl) return accountUsageCache.payload
   }
-  const payload = await fetchAccountUsageFromSession(resolved.session)
-  // A transient forced-refresh failure keeps this account's last good payload;
-  // a different account never inherits it.
-  if (payload.source === 'error'
-    && accountUsageCache !== undefined
-    && accountUsageCache.key === key
-    && accountUsageCache.payload.source === 'account') {
-    return accountUsageCache.payload
+  // The calendar popover and the Token activity page mount at the same time;
+  // without coalescing, one open would fan out two full year reads.
+  if (!force && accountUsageInFlight !== undefined && accountUsageInFlight.key === key) {
+    return accountUsageInFlight.promise
   }
-  accountUsageCache = { at: now, key, payload }
-  return payload
+  const load = (async () => {
+    const payload = await fetchAccountUsageFromSession(resolved.session)
+    // A transient forced-refresh failure keeps this account's last good payload;
+    // a different account never inherits it.
+    if (payload.source === 'error'
+      && accountUsageCache !== undefined
+      && accountUsageCache.key === key
+      && accountUsageCache.payload.source === 'account') {
+      return accountUsageCache.payload
+    }
+    accountUsageCache = { at: Date.now(), key, payload }
+    return payload
+  })()
+  if (!force) {
+    const entry = { key, promise: load }
+    accountUsageInFlight = entry
+    const clear = () => { if (accountUsageInFlight === entry) accountUsageInFlight = undefined }
+    load.then(clear, clear)
+  }
+  return load
 }
 
 /**
