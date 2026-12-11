@@ -154,7 +154,7 @@ window.__ModuleLoader__.load({
       for (let places = 0; places <= 4; places += 1) {
         const factor = 10 ** places
         const rounded = Math.round(raw * factor) / factor
-        if (rounded < 100) return rounded.toFixed(places).replace(/\.?0+$/, '')
+        if (rounded < 100) return places === 0 ? String(rounded) : rounded.toFixed(places).replace(/0+$/, '').replace(/\.$/, '')
       }
       return '99.9999'
     }
