@@ -9,8 +9,11 @@
  *
  * Inherited fork/seed events are skipped via `init(header, inheritedEventCount)`
  * so a fork's copied history is not counted twice across the parent and child.
- * The plugin adds no model input and sends nothing to the network.
+ * The plugin adds no model input; account-wide usage is fetched only when the
+ * user opens the Token activity page or the calendar's token switch.
  */
+
+import { readFileSync } from 'node:fs'
 
 /** Required service: the session projection registry. */
 export const inject = ['sessionProjections']
@@ -108,14 +111,43 @@ export function foldActivity(state, event) {
   return { ...state, days, last: { turn, step, day, tokens } }
 }
 
-/** Host state/view schema; the registry only uses this for checkpoint restore. */
-const identitySchema = { parse: value => value }
+/** Whether a value is a plain JSON object. */
+function isObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+/** Whether a value is a `YYYY-MM-DD → non-negative token count` map. */
+function isDayMap(value) {
+  return isObject(value) && Object.entries(value).every(([key, tokens]) =>
+    /^\d{4}-\d{2}-\d{2}$/.test(key) && typeof tokens === 'number'
+    && Number.isFinite(tokens) && tokens >= 0)
+}
+
+/** Reject malformed cached state so the State Map refolds instead of throwing. */
+const stateSchema = {
+  parse(value) {
+    if (!isObject(value) || !isDayMap(value.days)
+      || !(value.last === null || isObject(value.last))
+      || !Number.isSafeInteger(value.skip) || value.skip < 0) {
+      throw new TypeError('invalid token activity state')
+    }
+    return value
+  },
+}
+
+/** Reject malformed cached views so a corrupt row is skipped, not rendered. */
+const viewSchema = {
+  parse(value) {
+    if (!isDayMap(value)) throw new TypeError('invalid token activity view')
+    return value
+  },
+}
 
 /** Daily activity definition, client-visible as `tokenActivity`. */
 const tokenActivityProjection = {
   key: 'tokenActivity',
   stateVersion: 1,
-  stateSchema: identitySchema,
+  stateSchema,
   init: (_header, inheritedEventCount) => ({
     days: {},
     last: null,
@@ -123,7 +155,7 @@ const tokenActivityProjection = {
   }),
   apply: foldActivity,
   wire: {
-    viewSchema: identitySchema,
+    viewSchema,
     view: state => state.days,
     summary: true,
   },
@@ -134,12 +166,14 @@ const tokenActivityProjection = {
  *
  * A Session list row serves cold projections only from cached checkpoints. A
  * Session whose log predates this projection has no `tokenActivity` row, so it
- * would be missing from the heatmap until someone opens it. This one-time
- * background pass opens each stored Session the way the Host does (the
- * `sessionData` State Map seeds the cells from the cache rows and folds the rest
- * of the log on first read) and asks `sessionProjectionCache.write` for the
- * refreshed record, which is the 0.3 replacement for the removed `coldSnapshot`
- * API. Later starts skip rows that already carry the key.
+ * would be missing from the heatmap until someone opens it. This background
+ * pass opens each stored Session read-only (the `sessionData` State Map seeds
+ * the cells from the cache rows and folds the rest of the log on first read)
+ * and asks `sessionProjectionCache.write` for the refreshed record. `write`
+ * reads the header and `readonlyView().getStates()` and skips the live flush
+ * for a non-live view, so its input is a read-only facade: warming takes no
+ * write handle and mutates no Session log. Missing, stale, or older-version rows
+ * are backfilled.
  * @param {object} cache - sessionProjectionCache service.
  * @param {object} projections - sessionProjections service.
  * @param {object} persistence - sessionPersistence service.
@@ -161,28 +195,31 @@ async function warmActivityHistory(cache, projections, persistence, sessionData,
   for (const snapshot of snapshots) {
     if (signal.aborted) return
     if (snapshot.formatStatus === 'migration-required') continue
+    if (sessions.get(snapshot.header.id) !== undefined) continue
     let cached
     try {
       cached = projections.getProjectionsFromCache(snapshot.header, ['tokenActivity'])
     } catch {
       cached = undefined
     }
-    if (cached !== undefined && cached.values?.tokenActivity !== undefined) continue
-    let data
+    const cachedSeq = cached?.meta?.tokenActivity?.seq
+    const eventCount = snapshot.eventCount
+    const fresh = cached !== undefined && cached.values?.tokenActivity !== undefined
+      && (typeof eventCount !== 'number' || (typeof cachedSeq === 'number' && cachedSeq >= eventCount - 1))
+    if (fresh) continue
     try {
-      data = await sessionData.open(snapshot.header.id, { mode: 'write', signal })
-      // Preparing the Session folds every registered state to the log end; the
-      // cache then stores that cut. The Session is never entered or announced,
-      // so this pass cannot make a cold Session live.
-      const session = sessions.prepare(data, { mode: 'restore' })
-      await data.flush()
-      await cache.write(session)
+      const data = await sessionData.open(snapshot.header.id, { mode: 'read', signal })
+      const view = {
+        id: data.header.id,
+        header: data.header,
+        inheritedEventCount: data.inheritedEventCount,
+        readonlyView: () => data,
+      }
+      await cache.write(view)
       warmed += 1
     } catch (error) {
       if (signal.aborted) return
       logger?.warn?.(`dsh-calendar: token activity warm failed for ${String(snapshot.header.id)}`, error)
-    } finally {
-      if (data !== undefined) await data.close().catch(() => {})
     }
   }
   if (warmed > 0) logger?.info?.(`dsh-calendar: token activity history warmed for ${warmed} session(s)`)
@@ -226,13 +263,40 @@ function beijingDateParts() {
   return { year: Number(year), month: Number(month) - 1, day: Number(day) }
 }
 
-/** `YYYY-MM-DD` for one UTC calendar date in milliseconds. */
-function utcDateKey(time) {
-  const date = new Date(time)
-  const year = date.getUTCFullYear()
-  const month = String(date.getUTCMonth() + 1).padStart(2, '0')
-  const day = String(date.getUTCDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
+/** Fixed Beijing offset in seconds; Chinese Standard Time has no DST. */
+const ACCOUNT_TZ_SECONDS = 8 * 3600
+const ACCOUNT_DAY_MS = 86_400_000
+const ACCOUNT_CHUNK_MS = 30 * ACCOUNT_DAY_MS
+
+/** Client identity headers for Platform requests, matching the account service. */
+let cachedClientIdentity
+function clientIdentityHeaders() {
+  if (cachedClientIdentity !== undefined) return cachedClientIdentity
+  let version
+  try {
+    const manifest = JSON.parse(readFileSync(`${process.env.DSH_INSTALL_DIR}/package.json`, 'utf8'))
+    if (typeof manifest.version === 'string') version = manifest.version
+  } catch {
+    // Version is optional; web profiles may not expose the manifest.
+  }
+  const desktop = process.env.DSH_PROFILE === 'desktop'
+  const platform = desktop
+    ? ({ win32: 'desktop-win', darwin: 'desktop-mac', linux: 'desktop-linux' }[process.platform] ?? 'web')
+    : 'web'
+  cachedClientIdentity = {
+    'x-client-bundle-id': '',
+    'x-client-platform': platform,
+    ...(version === undefined ? {} : { 'x-client-version': version }),
+  }
+  return cachedClientIdentity
+}
+
+/** One Platform failure classified by whether a retry can help. */
+function platformError(message, { retryable = false, auth = false } = {}) {
+  const error = new Error(message)
+  error.retryable = retryable
+  error.auth = auth
+  return error
 }
 
 /**
@@ -255,114 +319,141 @@ async function resolveAccountSession(ctx) {
 }
 
 /**
- * Read one month of Platform usage, retrying a transient failure once.
+ * Read one date range of Platform usage, retrying only transient failures once.
  *
- * A month is a hard unit for the year total: if it is dropped, the page shows a
- * lower number with no hint that anything is missing. One immediate retry costs
- * a few hundred milliseconds and absorbs the common dropped-connection case.
+ * The preferred `by_api_key` endpoint returns buckets at a fixed UTC offset;
+ * `tz=` lets the Platform attribute each bucket to the Beijing calendar day
+ * the page displays. The monthly fallback endpoint reports whole UTC days and
+ * is therefore not used (it would shift usage between days for UTC+8).
  * @param {string} origin - Platform origin.
  * @param {Record<string, string>} headers - request headers including the grant.
- * @param {number} year - Gregorian year.
- * @param {number} monthIndex - zero-based month.
- * @returns {Promise<object>} `data.biz_data` of the monthly response.
+ * @param {number} startMs - inclusive range start in epoch milliseconds.
+ * @param {number} endMs - exclusive range end in epoch milliseconds.
+ * @returns {Promise<object>} `data.biz_data` of the amount response.
  */
-async function fetchMonthUsage(origin, headers, year, monthIndex) {
+async function fetchAccountChunk(origin, headers, startMs, endMs) {
+  const start = Math.floor(startMs / 1000)
+  const end = Math.floor(endMs / 1000)
   let lastError
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       const response = await fetch(
-        `${origin}/api/v0/usage/amount?month=${monthIndex + 1}&year=${year}`,
-        { headers, signal: AbortSignal.timeout(15_000) },
+        `${origin}/api/v0/usage/by_api_key/amount?start=${start}&end=${end}&tz=${ACCOUNT_TZ_SECONDS}`,
+        { headers, redirect: 'error', signal: AbortSignal.timeout(15_000) },
       )
-      if (!response.ok) throw new Error(`platform usage HTTP ${response.status}`)
+      if (!response.ok) {
+        throw platformError(`platform usage HTTP ${response.status}`, {
+          retryable: response.status === 429 || response.status >= 500,
+          auth: response.status === 401 || response.status === 403,
+        })
+      }
       const body = await response.json()
-      if (body?.data?.biz_code !== 0) throw new Error(`platform usage biz ${String(body?.data?.biz_code)}`)
+      const code = body?.data?.biz_code
+      if (code !== 0) {
+        throw platformError(`platform usage biz ${String(code)}`, { auth: code === 40002 || code === 40003 })
+      }
       return body.data.biz_data
     } catch (error) {
       lastError = error
-      if (attempt === 0) await new Promise(resolve => { setTimeout(resolve, 400) })
+      if (attempt === 0 && error?.retryable !== false) {
+        await new Promise(resolve => { setTimeout(resolve, 400) })
+      }
     }
   }
   throw lastError
-}
-
-/** `YYYY-MM` label for one month in the 365-day window. */
-function monthLabel(year, monthIndex) {
-  return `${year}-${String(monthIndex + 1).padStart(2, '0')}`
 }
 
 /**
  * Read the account-wide daily token usage for one resolved Platform session.
  *
  * The DSH account grant is carried as `x-dsh-auth-token` (the same header the
- * account service uses); the monthly amount endpoint yields per-day token
- * buckets across every device and API key of the signed-in account. The
- * 365-day window is read one month at a time; a failed month does not discard
- * the rest of the year, but it is reported back as `partial` + `missingMonths`
- * so the page can warn instead of presenting a quietly smaller total.
+ * account service uses). The 365-day window is split into 30-day requests so
+ * one large response cannot fail the whole year; dates are attributed in
+ * Beijing time (UTC+8). A failed chunk keeps the other chunks and is reported
+ * as `partial` + `missingChunks` so the page can warn instead of presenting a
+ * quietly smaller total.
  * @param {object} session - Platform session from `getPlatformSession`.
+ * @param {{locale?: string, timezoneOffset?: number}} [meta] - UI identity for the Platform.
  * @returns {Promise<{source: string, days?: Record<string, number>, updatedAt?: number,
- *   partial?: boolean, missingMonths?: string[]}>}
+ *   partial?: boolean, missingChunks?: number}>}
  */
-async function fetchAccountUsageFromSession(session) {
+async function fetchAccountUsageFromSession(session, meta = {}) {
   const origin = typeof session.origin === 'string' && session.origin.length > 0
     ? session.origin
     : 'https://platform.deepseek.com'
   const headers = {
     accept: 'application/json',
-    'x-client-platform': 'web',
     ...(session.requestHeaders ?? {}),
+    ...clientIdentityHeaders(),
+    ...(typeof meta.locale === 'string' && meta.locale !== ''
+      ? { 'x-client-locale': /^zh/i.test(meta.locale) ? 'zh_CN' : 'en_US' }
+      : {}),
+    ...(Number.isFinite(meta.timezoneOffset)
+      ? { 'x-client-timezone-offset': String(Math.trunc(meta.timezoneOffset)) }
+      : {}),
     'x-dsh-auth-token': session.token,
   }
 
   const today = beijingDateParts()
-  const endUtc = Date.UTC(today.year, today.month, today.day)
-  const startUtc = endUtc - 364 * 86_400_000
-  const startKey = utcDateKey(startUtc)
-  const endKey = utcDateKey(endUtc)
+  const todayStart = Date.UTC(today.year, today.month, today.day) - ACCOUNT_TZ_SECONDS * 1000
+  const startMs = todayStart - 364 * ACCOUNT_DAY_MS
+  const endMs = todayStart + ACCOUNT_DAY_MS
   const days = {}
-  const months = []
-  const start = new Date(startUtc)
-  const end = new Date(endUtc)
-  let year = start.getUTCFullYear()
-  let month = start.getUTCMonth()
-  while (year < end.getUTCFullYear()
-    || (year === end.getUTCFullYear() && month <= end.getUTCMonth())) {
-    months.push({ year, month })
-    month += 1
-    if (month > 11) {
-      month = 0
-      year += 1
-    }
+  const chunks = []
+  for (let start = startMs; start < endMs; start += ACCOUNT_CHUNK_MS) {
+    chunks.push({ start, end: Math.min(start + ACCOUNT_CHUNK_MS, endMs) })
   }
-  const results = await Promise.all(months.map(async ({ year: monthYear, month: monthIndex }) => {
+  const results = await Promise.all(chunks.map(async chunk => {
     try {
-      const biz = await fetchMonthUsage(origin, headers, monthYear, monthIndex)
-      for (const day of biz?.days ?? []) {
-        if (typeof day.date !== 'string' || day.date < startKey || day.date > endKey) continue
-        let total = 0
-        for (const entry of day.data ?? []) {
-          for (const usage of entry.usage ?? []) {
-            if (!ACCOUNT_TOKEN_TYPES.has(usage.type)) continue
-            const amount = Number(usage.amount)
+      const biz = await fetchAccountChunk(origin, headers, chunk.start, chunk.end)
+      for (const series of biz?.series ?? []) {
+        for (const bucket of series?.buckets ?? []) {
+          const time = Number(bucket?.time)
+          if (!Number.isFinite(time)) continue
+          const ms = time * 1000
+          if (ms < chunk.start || ms >= chunk.end) continue
+          const key = dayKey(ms)
+          if (key === undefined) continue
+          let total = 0
+          for (const [type, scalar] of Object.entries(bucket.usage ?? {})) {
+            if (!ACCOUNT_TOKEN_TYPES.has(type)) continue
+            const value = scalar !== null && typeof scalar === 'object' ? scalar.value : scalar
+            const amount = Number(value)
             if (Number.isFinite(amount)) total += amount
           }
+          if (total > 0) days[key] = (days[key] ?? 0) + total
         }
-        if (total > 0) days[day.date] = (days[day.date] ?? 0) + total
       }
-      return { ok: true, month: monthLabel(monthYear, monthIndex) }
-    } catch {
-      // Keep the other months; a single failed month is not a failed year.
-      return { ok: false, month: monthLabel(monthYear, monthIndex) }
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, auth: error?.auth === true }
     }
   }))
-  const missingMonths = results.filter(result => !result.ok).map(result => result.month)
-  if (missingMonths.length === results.length) return { source: 'error' }
+  if (results.some(result => result.auth)) return { source: 'auth' }
+  const missing = results.filter(result => !result.ok).length
+  if (missing === results.length) return { source: 'error' }
   return {
     source: 'account',
     days,
     updatedAt: Date.now(),
-    ...(missingMonths.length > 0 ? { partial: true, missingMonths } : {}),
+    ...(missing > 0 ? { partial: true, missingChunks: missing } : {}),
+  }
+}
+
+/**
+ * Tell the account service that a grant was rejected so it can clear the
+ * credential and publish the session-expired notification.
+ * @param {object} ctx - Host scope with the optional `deepseekAccount` service.
+ * @param {string} token - the rejected grant.
+ * @returns {Promise<void>} resolution after the best-effort removal.
+ */
+async function rejectAccountSession(ctx, token) {
+  const account = ctx.get('deepseekAccount')
+  if (typeof account?.rejectToken !== 'function') return
+  try {
+    await account.rejectToken(token)
+  } catch {
+    // The next request will fail the same way and retry the removal.
   }
 }
 
@@ -374,7 +465,12 @@ async function fetchAccountUsageFromSession(session) {
 export async function fetchAccountUsage(ctx) {
   const resolved = await resolveAccountSession(ctx)
   if (resolved.error !== undefined) return resolved.error
-  return fetchAccountUsageFromSession(resolved.session)
+  const payload = await fetchAccountUsageFromSession(resolved.session)
+  if (payload.source === 'auth') {
+    await rejectAccountSession(ctx, resolved.session.token)
+    return { source: 'signed-out' }
+  }
+  return payload
 }
 
 /**
@@ -385,45 +481,58 @@ export async function fetchAccountUsage(ctx) {
  * previous account's usage.
  * @param {object} ctx - Host scope with the optional `deepseekAccount` service.
  * @param {boolean} force - bypass the cache and read the Platform again.
+ * @param {{locale?: string, timezoneOffset?: number}} [meta] - UI identity for the Platform.
  * @returns {Promise<object>} account, signed-out, unavailable, or error payload.
  */
-async function readAccountUsage(ctx, force = false) {
+async function readAccountUsage(ctx, force = false, meta = {}) {
   const resolved = await resolveAccountSession(ctx)
   if (resolved.error !== undefined) return resolved.error
   const key = resolved.session.userId ?? resolved.session.token
   const now = Date.now()
   if (!force && accountUsageCache !== undefined && accountUsageCache.key === key) {
-    // A partial year retries on the failure window instead of pinning the
-    // smaller total for ten minutes.
+    // A failed refresh keeps the last good payload for the failure window,
+    // then retries instead of pinning stale data for ten minutes.
+    if (accountUsageCache.failedAt !== undefined
+      && now - accountUsageCache.failedAt < ACCOUNT_FAILURE_TTL_MS) {
+      return accountUsageCache.payload
+    }
     const complete = accountUsageCache.payload.source === 'account'
       && accountUsageCache.payload.partial !== true
-    const ttl = complete ? ACCOUNT_SUCCESS_TTL_MS : ACCOUNT_FAILURE_TTL_MS
-    if (now - accountUsageCache.at < ttl) return accountUsageCache.payload
+      && accountUsageCache.payload.stale !== true
+    if (accountUsageCache.failedAt === undefined
+      && now - accountUsageCache.at < (complete ? ACCOUNT_SUCCESS_TTL_MS : ACCOUNT_FAILURE_TTL_MS)) {
+      return accountUsageCache.payload
+    }
   }
   // The calendar popover and the Token activity page mount at the same time;
-  // without coalescing, one open would fan out two full year reads.
-  if (!force && accountUsageInFlight !== undefined && accountUsageInFlight.key === key) {
+  // without coalescing, one open would fan out two full year reads. Forced
+  // refreshes join the same in-flight read instead of multiplying requests.
+  if (accountUsageInFlight !== undefined && accountUsageInFlight.key === key) {
     return accountUsageInFlight.promise
   }
   const load = (async () => {
-    const payload = await fetchAccountUsageFromSession(resolved.session)
+    let payload = await fetchAccountUsageFromSession(resolved.session, meta)
+    if (payload.source === 'auth') {
+      await rejectAccountSession(ctx, resolved.session.token)
+      payload = { source: 'signed-out' }
+    }
     // A transient forced-refresh failure keeps this account's last good payload;
     // a different account never inherits it.
     if (payload.source === 'error'
       && accountUsageCache !== undefined
       && accountUsageCache.key === key
       && accountUsageCache.payload.source === 'account') {
-      return accountUsageCache.payload
+      const stale = { ...accountUsageCache.payload, stale: true }
+      accountUsageCache = { at: accountUsageCache.at, key, payload: stale, failedAt: Date.now() }
+      return stale
     }
     accountUsageCache = { at: Date.now(), key, payload }
     return payload
   })()
-  if (!force) {
-    const entry = { key, promise: load }
-    accountUsageInFlight = entry
-    const clear = () => { if (accountUsageInFlight === entry) accountUsageInFlight = undefined }
-    load.then(clear, clear)
-  }
+  const entry = { key, promise: load }
+  accountUsageInFlight = entry
+  const clear = () => { if (accountUsageInFlight === entry) accountUsageInFlight = undefined }
+  load.then(clear, clear)
   return load
 }
 
@@ -442,7 +551,7 @@ export async function apply(ctx) {
   // projection live and simply skips the cold-history warm.
   if (cache !== undefined && persistence !== undefined && sessionData !== undefined && sessions !== undefined
     && typeof cache.write === 'function' && typeof sessionData.open === 'function'
-    && typeof sessions.prepare === 'function'
+    && typeof sessions.get === 'function'
     && typeof ctx.sessionProjections.getProjectionsFromCache === 'function') {
     ctx.effect(() => {
       const controller = new AbortController()
@@ -467,7 +576,14 @@ export async function apply(ctx) {
         let payload
         try {
           const requestUrl = new URL(String(req.url ?? '/'), 'http://localhost')
-          payload = await readAccountUsage(scope, requestUrl.searchParams.get('refresh') === '1')
+          const locale = requestUrl.searchParams.get('locale') ?? undefined
+          const tzRaw = requestUrl.searchParams.get('tz')
+          const tz = tzRaw === null ? Number.NaN : Number(tzRaw)
+          payload = await readAccountUsage(
+            scope,
+            requestUrl.searchParams.get('refresh') === '1',
+            { locale, ...(Number.isFinite(tz) ? { timezoneOffset: tz } : {}) },
+          )
         } catch {
           payload = { source: 'error' }
         }

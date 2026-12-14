@@ -1,6 +1,6 @@
 {
   "name": "@xiehaifeng717-ui/dsh-calendar",
-  "version": "1.6.9",
+  "version": "1.6.10",
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/xiehaifeng717-ui/dsh-plugins.git", "directory": "packages/dsh-calendar" },
   "private": true,

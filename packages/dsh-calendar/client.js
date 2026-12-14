@@ -27,20 +27,41 @@ window.__ModuleLoader__.load({
     const PANEL_GAP = 8
     const PANEL_MARGIN = 12
 
-    /** Month heading follows the platform locale (`2026年12月` / `December 2026`). */
-    const MONTH_TITLE = new Intl.DateTimeFormat(undefined, {
-      year: 'numeric', month: 'long', timeZone: 'UTC',
-    })
-
     /** Beijing calendar date, independent of the host timezone. */
     const BEIJING_DATE = new Intl.DateTimeFormat('en-US', {
       timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
     })
 
-    /** Accessible name for one date cell, in the platform locale. */
-    const DATE_LABEL = new Intl.DateTimeFormat(undefined, {
-      year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC',
-    })
+    /** Formatters follow the DSH document language instead of a fixed locale. */
+    const dateFormats = new Map()
+    function formatDate(kind, options, date) {
+      const locale = document.documentElement.lang || navigator.language || undefined
+      const key = `${kind}:${locale ?? ''}`
+      let formatter = dateFormats.get(key)
+      if (formatter === undefined) {
+        formatter = new Intl.DateTimeFormat(locale, options)
+        dateFormats.set(key, formatter)
+      }
+      return formatter.format(date)
+    }
+    const MONTH_TITLE_OPTIONS = { year: 'numeric', month: 'long', timeZone: 'UTC' }
+    const DATE_LABEL_OPTIONS = { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' }
+    const MONTH_SHORT_OPTIONS = { month: 'short', timeZone: 'UTC' }
+    function formatMonthTitle(date) { return formatDate('monthTitle', MONTH_TITLE_OPTIONS, date) }
+    function formatDateLabel(date) { return formatDate('dateLabel', DATE_LABEL_OPTIONS, date) }
+    function formatMonthShort(date) { return formatDate('monthShort', MONTH_SHORT_OPTIONS, date) }
+
+    const numberFormats = new Map()
+    function formatCompactNumber(value) {
+      const locale = document.documentElement.lang || navigator.language || undefined
+      const key = locale ?? ''
+      let formatter = numberFormats.get(key)
+      if (formatter === undefined) {
+        formatter = new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 })
+        numberFormats.set(key, formatter)
+      }
+      return formatter.format(value)
+    }
 
     const CSS = [
       '.cal-anchor{display:inline-flex;min-width:0;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px))}',
@@ -49,6 +70,7 @@ window.__ModuleLoader__.load({
       '.cal-trigger[aria-expanded="true"]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}',
       '@media (hover:hover){.cal-trigger:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}}',
       '.cal-panel{position:fixed;z-index:1100;box-sizing:border-box;width:330px;max-width:calc(100vw - 24px);padding:12px;border:0;border-radius:var(--dsw-radius-lg);background:var(--dsw-specific-menu);backdrop-filter:var(--dsw-menu-backdrop-filter);box-shadow:var(--dsw-elevation-prominent);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);cursor:default;max-height:calc(100dvh - 12px - max(12px,var(--dsh-frame-overlay-top,12px)));overflow-y:auto;--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2);margin:0}',
+      '.cal-panel:focus{outline:none}',
       '.cal-topbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:-12px -12px 8px;padding:8px 12px;border-bottom:0.5px solid var(--dsw-alias-border-l2)}',
       '.cal-topbar-label{font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary)}',
       '.cal-switch{position:relative;box-sizing:border-box;display:inline-flex;flex:none;width:38px;height:20px;padding:0;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;background:var(--dsw-alias-separator-primary);cursor:pointer;transition:background .18s ease}',
@@ -98,8 +120,8 @@ window.__ModuleLoader__.load({
       '.ta-card-title{margin:0;font-size:13px;line-height:20px;font-weight:500;color:var(--dsw-alias-label-primary)}',
       '.ta-legend{display:inline-flex;align-items:center;gap:4px;color:var(--dsw-alias-label-tertiary);font-size:11px}',
       '.ta-legend-cell{width:10px;height:10px;border-radius:3px}',
-      '.ta-scroll{overflow:hidden}',
-      '.ta-grid{display:grid;grid-template-columns:22px repeat(var(--ta-weeks,53),minmax(0,1fr));grid-template-rows:16px repeat(7,13px);gap:3px;align-items:center}',
+      '.ta-scroll{overflow-x:auto;overflow-y:hidden}',
+      '.ta-grid{display:grid;grid-template-columns:22px repeat(var(--ta-weeks,53),minmax(13px,1fr));grid-template-rows:16px repeat(7,13px);gap:3px;align-items:center}',
       '.ta-month{font-size:10px;line-height:16px;color:var(--dsw-alias-label-tertiary);white-space:nowrap;align-self:start}',
       '.ta-month-last{justify-self:end}',
       '.ta-weekday{font-size:10px;line-height:12px;color:var(--dsw-alias-label-tertiary);text-align:right;padding-right:1px}',
@@ -238,6 +260,7 @@ window.__ModuleLoader__.load({
         let lastLeft = null
         let lastTop = null
         const place = () => {
+          frame = 0
           const anchor = rootRef.current
           const panel = panelRef.current
           if (anchor !== null && panel !== null) {
@@ -266,56 +289,133 @@ window.__ModuleLoader__.load({
               }
             }
           }
-          frame = window.requestAnimationFrame(place)
+        }
+        const schedule = () => {
+          if (frame === 0) frame = window.requestAnimationFrame(place)
         }
         place()
-        return () => { window.cancelAnimationFrame(frame) }
+        const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null
+        if (observer !== null) {
+          if (rootRef.current !== null) observer.observe(rootRef.current)
+          if (panelRef.current !== null) observer.observe(panelRef.current)
+        }
+        window.addEventListener('resize', schedule)
+        window.addEventListener('scroll', schedule, true)
+        return () => {
+          if (frame !== 0) window.cancelAnimationFrame(frame)
+          observer?.disconnect()
+          window.removeEventListener('resize', schedule)
+          window.removeEventListener('scroll', schedule, true)
+        }
       }, [open, panelRef, rootRef])
     }
 
+    /**
+     * Current Beijing date, refreshed just after each Beijing midnight.
+     * @returns {{year: number, month: number, day: number}} current date parts.
+     */
+    function useBeijingToday() {
+      const [today, setToday] = useState(beijingToday)
+      useEffect(() => {
+        let timer
+        const schedule = () => {
+          const parts = beijingToday()
+          const next = Date.UTC(parts.year, parts.month, parts.day + 1) - 8 * 3600 * 1000
+          timer = setTimeout(() => {
+            setToday(beijingToday())
+            schedule()
+          }, Math.max(1000, next - Date.now() + 1000))
+        }
+        schedule()
+        return () => clearTimeout(timer)
+      }, [])
+      return today
+    }
+
+    /** Account-usage route with the UI locale and UTC offset for Platform identity. */
+    function accountUsageUrl(force = false) {
+      const params = new URLSearchParams()
+      if (force) params.set('refresh', '1')
+      const locale = document.documentElement.lang || navigator.language
+      if (locale) params.set('locale', locale)
+      params.set('tz', String(-new Date().getTimezoneOffset() * 60))
+      return `/dsh-calendar/account-usage?${params.toString()}`
+    }
+
     /** The dock entry: calendar glyph plus its month panel. */
-    function CalendarButton({ t, useSessions }) {
-      const today = beijingToday()
+    function CalendarButton({ t, useSessions, refreshSessions }) {
+      const today = useBeijingToday()
       const todayIndex = clampMonth(today.year * 12 + today.month)
       const [open, setOpen] = useState(false)
       const [view, setView] = useState(() => viewFromIndex(todayIndex))
       const [selected, setSelected] = useState(null)
       const [showTokens, setShowTokens] = useState(false)
-      const [accountDays, setAccountDays] = useState(null)
+      const [account, setAccount] = useState(null)
       const rootRef = useRef(null)
       const panelRef = useRef(null)
       useDismiss(rootRef, panelRef, open, setOpen)
       useAnchoredPosition(rootRef, panelRef, open)
       useEffect(() => {
+        if (!open) return undefined
+        const previous = document.activeElement
+        panelRef.current?.focus()
+        return () => {
+          if (previous !== null && typeof previous.focus === 'function' && previous.isConnected !== false) {
+            previous.focus()
+          }
+        }
+      }, [open])
+      useEffect(() => {
+        if (!open || !showTokens || typeof refreshSessions !== 'function') return
+        void refreshSessions().catch(() => {})
+      }, [open, showTokens, refreshSessions])
+      useEffect(() => {
         if (!open || !showTokens) return undefined
         let cancelled = false
-        fetch('/dsh-calendar/account-usage', { credentials: 'same-origin', cache: 'no-store' })
+        const load = () => fetch(accountUsageUrl(), { credentials: 'same-origin', cache: 'no-store' })
           .then(response => (response.ok ? response.json() : Promise.reject(new Error(String(response.status)))))
-          .then(payload => {
+          .then((payload) => {
             if (cancelled) return
             if (payload?.source === 'account'
               && payload.days !== null && typeof payload.days === 'object') {
-              setAccountDays(payload.days)
+              setAccount({
+                days: payload.days,
+                complete: payload.partial !== true && payload.stale !== true,
+              })
             } else if (payload?.source === 'signed-out' || payload?.source === 'unavailable') {
-              setAccountDays(null)
+              setAccount(null)
             }
           })
           .catch(() => {})
-        return () => { cancelled = true }
+        const onFocus = () => { if (!cancelled) void load() }
+        void load()
+        window.addEventListener('focus', onFocus)
+        return () => {
+          cancelled = true
+          window.removeEventListener('focus', onFocus)
+        }
       }, [open, showTokens])
       const sessions = useSessions(state => state)
+      const todayKey = `${today.year}-${pad2(today.month + 1)}-${pad2(today.day)}`
       const tokenDays = useMemo(() => {
         if (!showTokens) return {}
         const local = activityDaysOf(sessions, '0000-01-01', '9999-12-31')
-        return mergeActivityDays(accountDays, local, '0000-01-01', '9999-12-31')
-      }, [sessions, accountDays, showTokens])
+        return mergeActivityDays(
+          account?.days ?? null,
+          local,
+          '0000-01-01',
+          '9999-12-31',
+          todayKey,
+          account?.complete === true,
+        )
+      }, [sessions, account, showTokens, todayKey])
 
       const index = clampMonth(view.year * 12 + view.month)
       const canPrev = index > MIN_MONTH
       const canNext = index < MAX_MONTH
       const go = target => { setView(viewFromIndex(clampMonth(target))) }
 
-      const title = MONTH_TITLE.format(new Date(Date.UTC(view.year, view.month, 1)))
+      const title = formatMonthTitle(new Date(Date.UTC(view.year, view.month, 1)))
       const leading = leadingBlanks(view.year, view.month)
       const total = daysInMonth(view.year, view.month)
       const cells = []
@@ -330,7 +430,9 @@ window.__ModuleLoader__.load({
         ref: panelRef,
         className: `cal-panel${showTokens ? ' cal-with-tokens' : ''}`,
         role: 'dialog',
+        'aria-modal': 'true',
         'aria-label': t('title'),
+        tabIndex: -1,
       },
       h('div', { className: 'cal-topbar' },
         h('span', { className: 'cal-topbar-label' }, t('showTokens')),
@@ -381,7 +483,7 @@ window.__ModuleLoader__.load({
               type: 'button',
               className: `cal-cell cal-day${picked ? ' cal-selected' : ''}`,
               'aria-pressed': picked,
-              'aria-label': DATE_LABEL.format(new Date(Date.UTC(view.year, view.month, day))),
+              'aria-label': formatDateLabel(new Date(Date.UTC(view.year, view.month, day))),
               onClick: () => {
                 // Picking today returns to the implicit "no selection" state,
                 // so the footer never repeats the Today button's label.
@@ -393,7 +495,7 @@ window.__ModuleLoader__.load({
               h('span', {
                 className: `cal-num${isToday(view.year, view.month, day) ? ' cal-today' : ''}`,
               }, day),
-              showTokens ? h('span', { className: 'cal-token' }, calendarTokenLabel(tokens)) : null))
+              showTokens ? h('span', { className: 'cal-token' }, tokens > 0 ? formatCompactNumber(tokens) : '') : null))
           })())),
       h('div', { className: 'cal-foot' },
         h('button', {
@@ -420,27 +522,6 @@ window.__ModuleLoader__.load({
 
     /** Sidebar panel id shared by the sidebar row and the main panel. */
     const TOKEN_PANEL_ID = 'token-activity'
-
-    /** Short month axis label and a Chinese 万/亿 (or K/M/B) token count. */
-    const MONTH_SHORT = new Intl.DateTimeFormat(undefined, { month: 'short', timeZone: 'UTC' })
-    const COMPACT_TOKENS = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
-
-    /**
-     * Compact calendar label for the wider day cell: one decimal 万 below
-     * 1亿 (`6039.8万`, `39.6万`), one decimal 亿 from 1亿 up (`1.2亿`), and
-     * integer 亿 from 10亿 (`12亿`). `calendarTokenLabel` keeps the precision
-     * the narrow 284px cell could not fit.
-     * @param {number} tokens - that day's tokens.
-     * @returns {string} label, or an empty string for zero.
-     */
-    function calendarTokenLabel(tokens) {
-      if (!Number.isFinite(tokens) || tokens <= 0) return ''
-      const yi = tokens / 100_000_000
-      if (yi >= 1) return `${yi >= 10 ? Math.round(yi) : Math.round(yi * 10) / 10}亿`
-      const wan = tokens / 10_000
-      if (wan >= 9999.95) return '1亿'
-      return `${Math.round(wan * 10) / 10}万`
-    }
 
     /** Zero-pad one calendar number. */
     function pad2(value) {
@@ -572,11 +653,16 @@ window.__ModuleLoader__.load({
       while (year < endDate.getUTCFullYear()
         || (year === endDate.getUTCFullYear() && month <= endDate.getUTCMonth())) {
         const monthStart = first ? startUtc : Date.UTC(year, month, 1)
-        months.push({
+        const entry = {
           key: `${year}-${month}`,
-          label: MONTH_SHORT.format(new Date(Date.UTC(year, month, 1))),
+          label: formatMonthShort(new Date(Date.UTC(year, month, 1))),
           col: Math.floor((monthStart - firstMonday) / (7 * 86_400_000)),
-        })
+        }
+        if (months.length > 0 && months[months.length - 1].col === entry.col) {
+          months[months.length - 1] = entry
+        } else {
+          months.push(entry)
+        }
         first = false
         month += 1
         if (month > 11) {
@@ -610,20 +696,24 @@ window.__ModuleLoader__.load({
       }, squares)
     }
 
-    /** Merge the account-wide Platform days with this machine's Session days. */
-    function mergeActivityDays(accountDays, localDays, startKey, endKey) {
+    /**
+     * Merge account-wide Platform days with local Sessions. Account data is
+     * authoritative for every historical day; only today may take the larger
+     * local reading, and only when the account read is complete. `partial`
+     * months or a stale fallback stay account-only so the UI never presents a
+     * silently mixed total.
+     */
+    function mergeActivityDays(accountDays, localDays, startKey, endKey, todayKey, accountComplete) {
       if (accountDays === null || typeof accountDays !== 'object') return localDays
       const merged = {}
-      const keys = new Set([...Object.keys(localDays), ...Object.keys(accountDays)])
-      for (const key of keys) {
+      for (const [key, value] of Object.entries(accountDays)) {
         if (key < startKey || key > endKey) continue
-        const account = Number(accountDays[key])
-        const local = Number(localDays[key])
-        const value = Math.max(
-          Number.isFinite(account) ? account : 0,
-          Number.isFinite(local) ? local : 0,
-        )
-        if (value > 0) merged[key] = value
+        const tokens = Number(value)
+        if (Number.isFinite(tokens) && tokens > 0) merged[key] = tokens
+      }
+      if (accountComplete && todayKey !== undefined) {
+        const local = Number(localDays[todayKey])
+        if (Number.isFinite(local) && local > (merged[todayKey] ?? 0)) merged[todayKey] = local
       }
       return merged
     }
@@ -631,24 +721,46 @@ window.__ModuleLoader__.load({
     /** The Token activity page in the main column. */
     function TokenActivityPanel({ t, useSessions, refreshSessions }) {
       const sessions = useSessions(state => state)
-      const refreshed = useRef(false)
+      const sessionsRef = useRef(sessions)
+      sessionsRef.current = sessions
+      const warmTries = useRef(0)
       useEffect(() => {
-        // Reload the Session list once when the page opens, so cold Sessions
-        // whose daily activity was warmed into the projection cache appear.
-        if (refreshed.current || typeof refreshSessions !== 'function') return
-        refreshed.current = true
+        if (typeof refreshSessions !== 'function') return undefined
+        let cancelled = false
+        let timer
+        const pending = () => {
+          const state = sessionsRef.current
+          const ids = state?.ids
+          if (!Array.isArray(ids) || ids.length === 0) return true
+          return ids.some((id) => {
+            const row = state.byId?.[id]
+            return row !== undefined && row.blank !== true
+              && row.projectionValues?.tokenActivity === undefined
+          })
+        }
+        const tick = () => {
+          if (cancelled || warmTries.current >= 30 || !pending()) return
+          warmTries.current += 1
+          void refreshSessions().catch(() => {})
+          timer = setTimeout(tick, 3000)
+        }
         void refreshSessions().catch(() => {})
+        timer = setTimeout(tick, 3000)
+        return () => {
+          cancelled = true
+          clearTimeout(timer)
+        }
       }, [refreshSessions])
       const [account, setAccount] = useState({ status: 'loading', days: null })
       const [tip, setTip] = useState(null)
       useEffect(() => {
         let cancelled = false
-        let timer
+        const controller = new AbortController()
         const load = async force => {
           try {
             const response = await fetch(
-              `/dsh-calendar/account-usage${force ? '?refresh=1' : ''}`,
-              { credentials: 'same-origin', cache: 'no-store' },
+              accountUsageUrl(force),
+              { credentials: 'same-origin', cache: 'no-store', signal: controller.signal },
             )
             if (!response.ok) throw new Error(String(response.status))
             const payload = await response.json()
@@ -658,7 +770,8 @@ window.__ModuleLoader__.load({
                 status: 'account',
                 days: payload.days,
                 partial: payload.partial === true,
-                missingMonths: Array.isArray(payload.missingMonths) ? payload.missingMonths : [],
+                missingChunks: Number.isFinite(payload.missingChunks) ? payload.missingChunks : 0,
+                stale: payload.stale === true,
               })
             } else if (payload?.source === 'signed-out' || payload?.source === 'unavailable') {
               setAccount({ status: 'local', days: null })
@@ -672,23 +785,38 @@ window.__ModuleLoader__.load({
           }
         }
         void load(false)
-        // The page stays open with the desktop app; refresh the account-wide
-        // reading every ten minutes while it is mounted.
-        timer = setInterval(() => { void load(true) }, 10 * 60 * 1000)
+        // Re-resolve the account every minute (the Host answers from cache
+        // unless the account or grant changed), force-refresh every ten minutes,
+        // and re-check on window focus so switching accounts is noticed quickly.
+        const pollTimer = setInterval(() => { void load(false) }, 60 * 1000)
+        const forceTimer = setInterval(() => { void load(true) }, 10 * 60 * 1000)
+        const onFocus = () => { void load(false) }
+        window.addEventListener('focus', onFocus)
         return () => {
           cancelled = true
-          clearInterval(timer)
+          controller.abort()
+          clearInterval(pollTimer)
+          clearInterval(forceTimer)
+          window.removeEventListener('focus', onFocus)
         }
       }, [])
-      const today = beijingToday()
+      const today = useBeijingToday()
       const endUtc = Date.UTC(today.year, today.month, today.day)
       const startUtc = endUtc - 364 * 86_400_000
       const startKey = utcKey(new Date(startUtc))
       const endKey = utcKey(new Date(endUtc))
+      const todayKey = `${today.year}-${pad2(today.month + 1)}-${pad2(today.day)}`
       const localDays = useMemo(() => activityDaysOf(sessions, startKey, endKey), [sessions, startKey, endKey])
       const days = useMemo(
-        () => mergeActivityDays(account.days, localDays, startKey, endKey),
-        [account, localDays, startKey, endKey],
+        () => mergeActivityDays(
+          account.days,
+          localDays,
+          startKey,
+          endKey,
+          todayKey,
+          account.status === 'account' && account.partial !== true && account.stale !== true,
+        ),
+        [account, localDays, startKey, endKey, todayKey],
       )
       const stats = useMemo(() => activityStats(days, startUtc, endUtc), [days, startUtc, endUtc])
       const grid = useMemo(() => activityGrid(startUtc, endUtc, days), [startUtc, endUtc, days])
@@ -713,10 +841,10 @@ window.__ModuleLoader__.load({
       h('div', { className: 'ta-stat-label' }, label))
 
       const statsRow = h('div', { className: 'ta-stats' },
-        stat('total', COMPACT_TOKENS.format(stats.total), t('activity.total'), `${COMPACT_TOKENS.format(stats.total)} Token`),
+        stat('total', formatCompactNumber(stats.total), t('activity.total'), `${formatCompactNumber(stats.total)} Token`),
         stat('active', String(stats.active), t('activity.activeDays')),
-        stat('peak', COMPACT_TOKENS.format(stats.peak), t('activity.peak'),
-          stats.peakDay === null ? undefined : `${stats.peakDay} · ${COMPACT_TOKENS.format(stats.peak)} Token`),
+        stat('peak', formatCompactNumber(stats.peak), t('activity.peak'),
+          stats.peakDay === null ? undefined : `${stats.peakDay} · ${formatCompactNumber(stats.peak)} Token`),
         stat('longest', String(stats.longest), t('activity.longest')))
 
       const weekdays = WEEKDAYS.map((key, row) => row % 2 === 0
@@ -729,20 +857,42 @@ window.__ModuleLoader__.load({
         style: { gridColumn: month.col + 2, gridRow: 1 },
       }, month.label))
 
+      const moveCell = (event, index) => {
+        const step = { ArrowUp: -1, ArrowDown: 1, ArrowLeft: -7, ArrowRight: 7 }[event.key]
+        if (step === undefined) return
+        event.preventDefault()
+        const gridEl = event.currentTarget.closest('.ta-grid')
+        if (gridEl === null) return
+        for (let next = index + step; next >= 0 && next < grid.cells.length; next += step) {
+          if (grid.cells[next] === null) continue
+          const target = gridEl.querySelector(`[data-cell-index="${next}"]`)
+          if (target !== null) {
+            target.focus()
+            return
+          }
+        }
+      }
+
       const cells = grid.cells.map((cell, index) => {
         if (cell === null) return null
         const week = Math.floor(index / 7)
         const row = index % 7
         const label = cell.tokens > 0
-          ? `${cell.key} · ${COMPACT_TOKENS.format(cell.tokens)} Token`
+          ? `${cell.key} · ${formatCompactNumber(cell.tokens)} Token`
           : `${cell.key} · ${t('activity.noTokens')}`
         return h('span', {
           key: cell.key,
           className: `ta-cell${cell.today ? ' ta-today' : ''}`,
           style: { gridColumn: week + 2, gridRow: row + 2, backgroundColor: cell.color ?? undefined },
           'aria-label': label,
+          role: 'img',
+          'data-cell-index': index,
+          tabIndex: cell.today ? 0 : -1,
           onMouseEnter: event => { showTip(event, cell) },
           onMouseLeave: () => { setTip(null) },
+          onFocus: event => { showTip(event, cell) },
+          onBlur: () => { setTip(null) },
+          onKeyDown: event => { moveCell(event, index) },
         })
       })
 
@@ -756,20 +906,22 @@ window.__ModuleLoader__.load({
         })),
       ]
 
-      const missingMonths = account.status === 'account' && account.partial === true
-        ? (account.missingMonths ?? [])
-        : []
+      const missingChunks = account.status === 'account' && account.partial === true
+        ? (account.missingChunks ?? 0)
+        : 0
       const sourceNote = account.status === 'account'
-        ? (missingMonths.length > 0
-            ? `${t('activity.sourceAccount')} ${t('activity.partial', { months: missingMonths.length })}`
-            : t('activity.sourceAccount'))
+        ? [
+          t('activity.sourceAccount'),
+          account.stale === true ? t('activity.stale') : '',
+          missingChunks > 0 ? t('activity.partial', { count: missingChunks }) : '',
+        ].filter(Boolean).join(' ')
         : account.status === 'loading'
           ? t('activity.sourceLoading')
           : t('activity.sourceLocal')
       const tipLabel = tip === null
         ? null
         : tip.tokens > 0
-          ? `${COMPACT_TOKENS.format(tip.tokens)} Token`
+          ? `${formatCompactNumber(tip.tokens)} Token`
           : t('activity.noTokens')
 
       return h('div', { className: 'ta-page' },
@@ -796,7 +948,7 @@ window.__ModuleLoader__.load({
                 cells)),
             h('p', {
               className: 'ta-note',
-              title: missingMonths.length > 0 ? missingMonths.join(', ') : undefined,
+              title: missingChunks > 0 ? t('activity.partial', { count: missingChunks }) : undefined,
             },
             stats.total === 0
               ? `${t('activity.empty')} · ${sourceNote}`
@@ -832,7 +984,7 @@ window.__ModuleLoader__.load({
       'weekday.sun': '日',
       'activity.panel': 'Token 活动',
       'activity.title': 'Token 活动',
-      'activity.subtitle': '全部设备与本地会话的每日 Token 用量',
+      'activity.subtitle': 'DeepSeek 平台账户与本机会话的每日 Token 用量',
       'activity.window': '最近 365 天',
       'activity.total': '累计 Token',
       'activity.activeDays': '活跃天数',
@@ -843,8 +995,9 @@ window.__ModuleLoader__.load({
       'activity.legendMore': '多',
       'activity.empty': '最近 365 天还没有 Token 记录',
       'activity.sourceLoading': '正在读取 DeepSeek 账户用量…',
-      'activity.sourceAccount': '数据来自 DeepSeek 平台账户，包含所有设备；平台当天的汇总可能略有延迟。',
-      'activity.partial': '其中 {months} 个月读取失败，统计可能偏低。',
+      'activity.sourceAccount': '数据来自 DeepSeek 平台账户，包含所有设备；仅今天在账户读取完整时参考本机读数。',
+      'activity.partial': '其中 {count} 个时段读取失败，统计可能偏低。',
+      'activity.stale': '平台刷新失败，显示的是上次成功读取的数据。',
       'activity.sourceLocal': '账户用量暂不可用，当前仅显示本机会话；请确认已登录 DeepSeek 账户。',
       'activity.noTokens': '无记录',
     }
@@ -870,7 +1023,7 @@ window.__ModuleLoader__.load({
       'weekday.sun': 'Sun',
       'activity.panel': 'Token activity',
       'activity.title': 'Token activity',
-      'activity.subtitle': 'Daily token usage across all devices and local sessions',
+      'activity.subtitle': 'Daily token usage from the DeepSeek account and local Sessions',
       'activity.window': 'Last 365 days',
       'activity.total': 'Tokens',
       'activity.activeDays': 'Active days',
@@ -881,8 +1034,9 @@ window.__ModuleLoader__.load({
       'activity.legendMore': 'More',
       'activity.empty': 'No token records in the last 365 days',
       'activity.sourceLoading': 'Loading account-wide usage…',
-      'activity.sourceAccount': 'Account-wide usage from the DeepSeek Platform, covering all devices; the Platform may lag slightly for today.',
-      'activity.partial': '{months} month(s) failed to load; totals may be low.',
+      'activity.sourceAccount': 'Account-wide usage from the DeepSeek Platform, covering all devices; only today may use a larger local reading when the account read is complete.',
+      'activity.partial': '{count} period(s) failed to load; totals may be low.',
+      'activity.stale': 'The latest Platform refresh failed; showing the last successful reading.',
       'activity.sourceLocal': 'Account-wide usage is unavailable; showing this machine\'s Sessions only. Sign in to DeepSeek and try again.',
       'activity.noTokens': 'No records',
     }
@@ -900,18 +1054,20 @@ window.__ModuleLoader__.load({
 
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-calendar: dictionaries')
 
+        const refreshSessions = () => ctx.sessions.refresh()
+
         // A fresh cell id beside the shipped stats; no priority games.
         ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
           name: 'conversation.composer.dock',
           id: 'calendar',
           order: 2,
           locale: NS,
+          inject: () => ({ refreshSessions }),
         }, CalendarButton))
 
         // Sidebar row after 自动化任务 (order 10) and before the More button,
         // with its page in the root `main` keyed slot.
         const panelLabel = ctx.locale.bind(NS)
-        const refreshSessions = () => ctx.sessions.refresh()
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
           name: 'sidebar.panellist',
           id: TOKEN_PANEL_ID,
