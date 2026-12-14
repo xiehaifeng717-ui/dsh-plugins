@@ -13,7 +13,6 @@
  * Usage:
  *   node scripts/check-dsh-compat.mjs
  *   node scripts/check-dsh-compat.mjs --fix      # delete offending engines.dsh
- *   node scripts/check-dsh-compat.mjs --dsh=0.3.0-rc.1
  */
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
@@ -23,7 +22,11 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const packagesDir = join(root, 'packages')
 const args = process.argv.slice(2)
 const fix = args.includes('--fix')
-const dshArg = args.find(argument => argument.startsWith('--dsh='))?.slice('--dsh='.length)
+const unknownArgs = args.filter(argument => argument !== '--fix')
+if (unknownArgs.length > 0) {
+  console.error(`unknown argument(s): ${unknownArgs.join(' ')}`)
+  process.exit(2)
+}
 
 /** One check result. `fatal` marks a condition that blocks loading. */
 function result(severity, message) {
@@ -43,12 +46,30 @@ function identities(dir, manifest) {
   return { manifest: manifest.name, patchName, clientId }
 }
 
-/** Top-level locale keys, so an untranslated key is caught. */
-function localeKeys(dir, file) {
+/** Recursive leaf keys, so an untranslated nested key is caught. */
+function leafKeys(value, prefix = '') {
+  const keys = []
+  for (const [key, child] of Object.entries(value)) {
+    const path = prefix === '' ? key : `${prefix}.${key}`
+    if (child !== null && typeof child === 'object' && !Array.isArray(child)) {
+      keys.push(...leafKeys(child, path))
+    } else {
+      keys.push(path)
+    }
+  }
+  return keys
+}
+
+/** Parse one locale file and return its object, or an Error. */
+function localeData(dir, file) {
   const path = join(dir, 'locale', file)
-  if (!existsSync(path)) return undefined
+  if (!existsSync(path)) return new Error(`${file} is missing`)
   try {
-    return new Set(Object.keys(JSON.parse(readFileSync(path, 'utf8'))))
+    const value = JSON.parse(readFileSync(path, 'utf8'))
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+      return new Error(`${file} is not an object`)
+    }
+    return value
   } catch (error) {
     return error
   }
@@ -57,12 +78,20 @@ function localeKeys(dir, file) {
 function checkPackage(name) {
   const dir = join(packagesDir, name)
   const manifestPath = join(dir, 'package.json')
-  const raw = readFileSync(manifestPath, 'utf8')
+  let raw
+  try {
+    raw = readFileSync(manifestPath, 'utf8')
+  } catch (error) {
+    return { name, results: [result('fatal', `package.json cannot be read: ${error.message}`)] }
+  }
   let manifest
   try {
     manifest = JSON.parse(raw)
   } catch (error) {
     return { name, results: [result('fatal', `package.json is not valid JSON: ${error.message}`)] }
+  }
+  if (manifest === null || typeof manifest !== 'object' || Array.isArray(manifest)) {
+    return { name, results: [result('fatal', 'package.json must contain an object')] }
   }
 
   const results = []
@@ -83,6 +112,13 @@ function checkPackage(name) {
     } else {
       results.push(result('fatal', `engines.dsh "${engines}" blocks the next DSH prerelease; remove it (see AGENTS.md 4.7)`))
     }
+  }
+
+  // DSH peer ranges also become a version gate when engines.dsh is absent.
+  const dshPeers = Object.keys(manifest.peerDependencies ?? {})
+    .filter(key => key === '@deepseek-ai/dsh' || key.startsWith('@deepseek-ai/dsh-'))
+  if (dshPeers.length > 0) {
+    results.push(result('fatal', `DSH peerDependencies act as a version gate: ${dshPeers.join(', ')}`))
   }
 
   // 2. Identity: three places must agree or the plugin loads but never renders.
@@ -111,16 +147,59 @@ function checkPackage(name) {
   }
   if (!existsSync(join(dir, 'README.md'))) results.push(result('warn', 'README.md is missing on disk'))
 
+  // 3b. Bundle/client/export targets must exist; release installs copy the
+  // declared `files`, so a missing target fails only after installation.
+  if (typeof manifest.dsh?.bundle?.patch !== 'string' || !existsSync(join(dir, manifest.dsh.bundle.patch))) {
+    results.push(result('fatal', 'dsh.bundle.patch is missing or points to a missing file'))
+  }
+  if (manifest.dsh?.client?.platform !== 'web') {
+    results.push(result('fatal', 'dsh.client.platform must be "web"'))
+  }
+  if (!Array.isArray(manifest.dsh?.client?.inject) || manifest.dsh.client.inject.some(item => typeof item !== 'string')) {
+    results.push(result('fatal', 'dsh.client.inject must be an array of package names'))
+  }
+  for (const [key, target] of Object.entries(manifest.exports ?? {})) {
+    const value = typeof target === 'string' ? target : target?.default
+    if (typeof value !== 'string') {
+      results.push(result('fatal', `exports["${key}"] has no string target`))
+      continue
+    }
+    if (value.includes('*')) {
+      if (!existsSync(join(dir, value.slice(0, value.indexOf('*'))))) {
+        results.push(result('fatal', `exports["${key}"] directory does not exist`))
+      }
+    } else if (!existsSync(join(dir, value))) {
+      results.push(result('fatal', `exports["${key}"] points to a missing file`))
+    }
+  }
+  for (const entry of files) {
+    if (entry.includes('*')) {
+      if (!existsSync(join(dir, entry.slice(0, entry.indexOf('*'))))) {
+        results.push(result('fatal', `files entry "${entry}" has no directory`))
+      }
+    } else if (!existsSync(join(dir, entry))) {
+      results.push(result('fatal', `files entry "${entry}" is missing on disk`))
+    }
+  }
+
   // 4. Locale parity and metadata, both required by the plugin detail page.
-  const zh = localeKeys(dir, 'zh.json')
-  const en = localeKeys(dir, 'en.json')
+  const zhData = localeData(dir, 'zh.json')
+  const enData = localeData(dir, 'en.json')
+  const zh = zhData instanceof Error ? zhData : new Set(leafKeys(zhData))
+  const en = enData instanceof Error ? enData : new Set(leafKeys(enData))
   if (zh instanceof Error || en instanceof Error) {
     results.push(result('fatal', 'locale JSON is invalid'))
-  } else if (zh !== undefined && en !== undefined) {
+  } else {
     const missingEn = [...zh].filter(key => !en.has(key))
     const missingZh = [...en].filter(key => !zh.has(key))
     if (missingEn.length > 0) results.push(result('fatal', `locale/en.json is missing keys: ${missingEn.join(', ')}`))
     if (missingZh.length > 0) results.push(result('fatal', `locale/zh.json is missing keys: ${missingZh.join(', ')}`))
+    for (const [file, data] of [['zh.json', zhData], ['en.json', enData]]) {
+      if (typeof data.meta?.title !== 'string' || data.meta.title.trim() === ''
+        || typeof data.meta?.description !== 'string' || data.meta.description.trim() === '') {
+        results.push(result('fatal', `locale/${file} needs non-empty meta.title and meta.description`))
+      }
+    }
   }
 
   return { name, version: manifest.version, results }
@@ -132,7 +211,7 @@ if (!existsSync(packagesDir)) {
 }
 
 const packages = readdirSync(packagesDir, { withFileTypes: true })
-  .filter(entry => entry.isDirectory() && existsSync(join(packagesDir, entry.name, 'package.json')))
+  .filter(entry => entry.isDirectory() && !entry.name.startsWith('.'))
   .map(entry => entry.name)
   .sort()
 
@@ -141,7 +220,7 @@ if (packages.length === 0) {
   process.exit(2)
 }
 
-console.log(`DSH plugin compatibility check${dshArg ? ` (target DSH ${dshArg})` : ''}`)
+console.log('DSH plugin compatibility check')
 console.log(`policy: no engines.dsh — a plugin without one loads on any DSH version`)
 console.log('')
 
