@@ -1459,7 +1459,11 @@ export async function apply(ctx) {
             const body = await readJsonBody(req, EXECUTE_BODY_LIMIT)
             const root = await canonicalDir(body.path)
             if (hasSkippedSegment(pathKey(root))) fail(409, 'protected-root')
-            if (protectedDestinationReason(root) !== null) fail(409, 'protected-root')
+            // Scanning is read-only: a drive root (C:\, D:\, E:\) must be scannable.
+            // Do not reuse protectedDestinationReason here — it rejects every
+            // volume root and would make the whole drive-scan entry unusable.
+            // Protected files are refused later, when a plan or execution
+            // actually touches them.
             const requestedMin = typeof body.minSize === 'number' && Number.isFinite(body.minSize)
               ? Math.round(body.minSize)
               : DEFAULT_MIN_SIZE

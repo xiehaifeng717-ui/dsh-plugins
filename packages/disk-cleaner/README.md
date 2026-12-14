@@ -21,6 +21,7 @@
 
 ### 安全边界（重要）
 
+- **扫描是只读的，盘符根目录可扫描**：`C:\`、`D:\`、`E:\` 等盘符都可以作为扫描位置；从盘符根目录扫描时会跳过 Windows、Program Files、ProgramData、`$DSH_HOME`、当前 profile 和 `$Recycle.Bin` / `System Volume Information` 等目录。受保护文件只在移动/删除的计划与执行阶段逐项拒绝，不会因为它们而阻止扫盘。
 - **两段式授权**：扫描结果只包含 Host 生成的 file id；操作计划只能由这些 id 组成。受保护目录在插件启动时先用 `realpath.native` 规范化为真实路径；执行前还会重新解析文件父路径（8.3 短名、junction、subst 都会被展开），并重新核对每个文件的路径、大小与修改时间。
 - **一次性计划**：计划 2 分钟内有效、只能执行一次；手动放弃确认会立刻作废。关闭页签或刷新时，未执行的计划最迟 2 分钟后过期。
 - **授权仅限当前面板**：关闭页签或刷新页面即失效；每个操作仍要单独确认。
@@ -76,6 +77,7 @@ Scan for large files in a **right-sidebar** tab, then move or permanently delete
 
 ### Safety model
 
+- **Scanning is read-only and drive roots are scannable**: `C:\`, `D:\`, `E:\` and other drive letters can be used as scan locations. When scanning from a drive root the walker skips Windows, Program Files, ProgramData, `$DSH_HOME`, the current profile, `$Recycle.Bin`, and `System Volume Information`. Protected files are refused later, one by one, when a move/delete plan or execution touches them; they never block a disk scan.
 - **Two phases**: scan results carry Host-generated file ids; a plan can only contain those ids. Protected directories are normalized with `realpath.native` at plugin startup; before execution the Host re-resolves each file's parent path (8.3 short names, junctions, and `subst` are expanded) and re-checks every path, size, and modification time.
 - **One-off plans**: valid for 2 minutes, executable once; backing out discards the plan immediately. If you close the tab or reload, an unexecuted plan expires after 2 minutes.
 - **Page-scoped permission**: resets on reload; every operation still needs its own confirmation.
