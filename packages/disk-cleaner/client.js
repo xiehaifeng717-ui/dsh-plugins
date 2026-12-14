@@ -394,6 +394,7 @@ window.__ModuleLoader__.load({
       'scan.cancel': '停止扫描',
       'scan.runningHint': '关闭面板不会中断扫描；大目录可能需要一两分钟。',
       'scan.cancelled': '已停止扫描。',
+      'scan.reconnecting': '与 Host 的连接中断，正在继续查询扫描进度…',
       'scan.elapsed': '已用时间',
       'results.scope': '扫描结果',
       'results.back': '返回扫描',
@@ -447,6 +448,9 @@ window.__ModuleLoader__.load({
       'confirm.executing': '正在处理…',
       'confirm.progress': '已处理 {processed} / {total} 个文件',
       'confirm.expiry': '这个计划 2 分钟内有效，只能执行一次。关闭页签或刷新后，未执行的计划最迟 2 分钟后过期。',
+      'confirm.stop': '停止后续文件',
+      'execution.stopping': '已请求停止，当前文件结束后不再处理剩余文件。',
+      'execution.reconnecting': '与 Host 的连接中断，正在继续查询执行进度…',
       'done.title': '操作完成',
       'done.succeeded': '成功',
       'done.failed': '失败',
@@ -482,6 +486,9 @@ window.__ModuleLoader__.load({
       'err.plan-expired': '操作计划已过期，请重新确认。',
       'err.execution-not-found': '执行记录已过期。',
       'err.execution-failed': '执行中断，请重新扫描确认。',
+      'err.execution-busy': '已有文件操作在执行，请等它结束或先停止。',
+      'err.cancelled': '操作已停止，已处理的文件保持不变。',
+      'err.state-unknown': '文件操作超时，状态未知；请重新扫描并核对该文件是否仍在原处。',
       'err.destination-changed': '目标文件夹在确认后发生了变化，已停止。',
       'err.permission-denied': '没有权限执行该操作。',
       'err.busy': '文件正被占用。',
@@ -490,7 +497,7 @@ window.__ModuleLoader__.load({
       'err.changed': '文件已变化。',
       'err.failed': '操作失败。',
       'err.cross-volume': '跨磁盘移动失败。',
-      'err.copy-verify-failed': '复制校验失败，未保留源文件。',
+      'err.copy-verify-failed': '复制校验失败，已保留源文件并清理目标副本。',
       'err.body-too-large': '请求过大。',
       'err.bad-json': '请求格式错误。',
       'err.internal': 'Host 内部错误。',
@@ -543,6 +550,7 @@ window.__ModuleLoader__.load({
       'scan.cancel': 'Stop scan',
       'scan.runningHint': 'Closing the panel does not stop the scan; a large folder can take a minute or two.',
       'scan.cancelled': 'Scan stopped.',
+      'scan.reconnecting': 'Lost contact with the Host; still reconnecting to the scan…',
       'scan.elapsed': 'Elapsed',
       'results.scope': 'Scan result',
       'results.back': 'Back',
@@ -596,6 +604,9 @@ window.__ModuleLoader__.load({
       'confirm.executing': 'Working…',
       'confirm.progress': 'Processed {processed} of {total} files',
       'confirm.expiry': 'This plan is valid for 2 minutes and can run once. If you close the tab or reload, an unexecuted plan expires after 2 minutes at the latest.',
+      'confirm.stop': 'Stop after this file',
+      'execution.stopping': 'Stop requested; remaining files will be skipped after the current one.',
+      'execution.reconnecting': 'Lost contact with the Host; still reconnecting to the execution…',
       'done.title': 'Done',
       'done.succeeded': 'Succeeded',
       'done.failed': 'Failed',
@@ -631,6 +642,9 @@ window.__ModuleLoader__.load({
       'err.plan-expired': 'The plan expired; confirm again.',
       'err.execution-not-found': 'The execution record expired.',
       'err.execution-failed': 'The execution stopped; scan again to confirm the result.',
+      'err.execution-busy': 'Another file operation is running; wait for it or stop it first.',
+      'err.cancelled': 'The operation was stopped; files already processed were left as they are.',
+      'err.state-unknown': 'A file operation timed out and its state is unknown; scan again and check whether the file is still there.',
       'err.destination-changed': 'The destination changed after you confirmed; the operation stopped.',
       'err.permission-denied': 'No permission to perform that operation.',
       'err.busy': 'The file is in use.',
@@ -676,10 +690,27 @@ window.__ModuleLoader__.load({
       const [execution, setExecution] = useState(null)
       const mountedRef = useRef(true)
       const scrollRef = useRef(null)
+      const panelRef = useRef(null)
+      const pickerRequestRef = useRef(0)
 
       useEffect(() => {
         mountedRef.current = true
         return () => { mountedRef.current = false }
+      }, [])
+
+      // Re-adopt a scan that is still running after this tab was closed or
+      // remounted; the Host keeps the scan record until it finishes.
+      useEffect(() => {
+        let alive = true
+        requestJson(`${API}/scan/active`).then(body => {
+          if (!alive || !mountedRef.current) return
+          if (typeof body?.scanId === 'string' && body.status === 'running') {
+            setScanId(body.scanId)
+            setScan(body)
+            setView('scanning')
+          }
+        }).catch(() => {})
+        return () => { alive = false }
       }, [])
 
       // Read-only volume list; mounted only when the user opens this tab.
@@ -737,15 +768,16 @@ window.__ModuleLoader__.load({
             timer = setTimeout(tick, POLL_MS)
           } catch (failure) {
             if (!alive || !mountedRef.current) return
-            failures += 1
-            if (failures >= 3) {
+            if (failure?.code === 'scan-not-found') {
               setScanId(null)
               setScan(null)
               setView('main')
               setError(errorText(t, failure))
               return
             }
-            timer = setTimeout(tick, POLL_MS * 2)
+            failures += 1
+            if (failures === 3) setNotice(t('scan.reconnecting'))
+            timer = setTimeout(tick, Math.min(POLL_MS * 2 ** Math.min(failures, 4), 5000))
           }
         }
         void tick()
@@ -816,17 +848,16 @@ window.__ModuleLoader__.load({
             setView('done')
           } catch (failure) {
             if (!alive || !mountedRef.current) return
-            failures += 1
-            if (failures < 3) {
-              timer = setTimeout(tick, 1000)
+            if (failure?.code === 'execution-not-found') {
+              setExecutionId(null)
+              setBusy(false)
+              setError(errorText(t, failure))
+              setView('main')
               return
             }
-            setExecutionId(null)
-            setBusy(false)
-            setPlan(null)
-            setAck(false)
-            setError(errorText(t, failure))
-            setView('main')
+            failures += 1
+            if (failures === 3) setNotice(t('execution.reconnecting'))
+            timer = setTimeout(tick, Math.min(1000 * 2 ** Math.min(failures, 3), 5000))
           }
         }
         void tick()
@@ -849,6 +880,7 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         if (view !== 'picker' && view !== 'confirm' && view !== 'permission') return undefined
         const onKeyDown = event => {
+          if (panelRef.current === null || panelRef.current.getClientRects().length === 0) return
           if (event.key !== 'Escape' || busy) return
           if (view === 'confirm') {
             const id = plan?.planId
@@ -920,7 +952,15 @@ window.__ModuleLoader__.load({
           setElapsedMs(0)
           setView('scanning')
         } catch (failure) {
-          if (mountedRef.current) setError(errorText(t, failure))
+          if (!mountedRef.current) return
+          if (failure?.code === 'scan-busy' && typeof failure.body?.scanId === 'string') {
+            setScanId(failure.body.scanId)
+            setScan(null)
+            setElapsedMs(0)
+            setView('scanning')
+            return
+          }
+          setError(errorText(t, failure))
         } finally {
           if (mountedRef.current) setBusy(false)
         }
@@ -938,7 +978,22 @@ window.__ModuleLoader__.load({
         }
       }
 
+      const cancelExecution = async () => {
+        if (executionId === null || cancelling) return
+        setCancelling(true)
+        try {
+          await requestJson(`${API}/execute/${encodeURIComponent(executionId)}/cancel`, { method: 'POST' }, 15000)
+          if (mountedRef.current) setNotice(t('execution.stopping'))
+        } catch (failure) {
+          if (mountedRef.current) setError(errorText(t, failure))
+        } finally {
+          if (mountedRef.current) setCancelling(false)
+        }
+      }
+
       const loadDir = async path => {
+        const request = pickerRequestRef.current + 1
+        pickerRequestRef.current = request
         setPicker(current => (current === null ? current : { ...current, loading: true, error: '' }))
         try {
           const body = await requestJson(`${API}/list`, {
@@ -946,7 +1001,7 @@ window.__ModuleLoader__.load({
             headers: JSON_HEADERS,
             body: JSON.stringify({ path }),
           }, 30000)
-          if (!mountedRef.current) return
+          if (!mountedRef.current || request !== pickerRequestRef.current) return
           setPicker(current => (current === null ? current : {
             ...current,
             path: body.path,
@@ -957,7 +1012,7 @@ window.__ModuleLoader__.load({
             error: '',
           }))
         } catch (failure) {
-          if (!mountedRef.current) return
+          if (!mountedRef.current || request !== pickerRequestRef.current) return
           setPicker(current => (current === null ? current : {
             ...current,
             loading: false,
@@ -973,6 +1028,7 @@ window.__ModuleLoader__.load({
         if (view === 'picker') return 'picker'
         if (view === 'confirm') return 'confirm'
         if (view === 'done') return 'done'
+        if (view === 'permission') return permissionReturn
         return 'main'
       }
 
@@ -1443,7 +1499,13 @@ window.__ModuleLoader__.load({
               h('span', null, t('confirm.progress', {
                 processed: formatCount(execution.processed ?? 0),
                 total: formatCount(execution.total ?? files.length),
-              }))),
+              })),
+              h('button', {
+                type: 'button',
+                className: 'dc-ghost',
+                disabled: cancelling,
+                onClick: () => { void cancelExecution() },
+              }, t('confirm.stop'))),
             h('div', { className: 'dc-actions' },
               h('button', {
                 type: 'button',
@@ -1507,7 +1569,7 @@ window.__ModuleLoader__.load({
       else if (view === 'done') body = renderDone()
 
       const showFoot = view === 'results' && selected.size > 0
-      return h('div', { className: 'dc-root' },
+      return h('div', { ref: panelRef, className: 'dc-root' },
         h('header', { className: 'dc-head' },
           h('span', { className: 'dc-head-icon' }, ICON),
           h('div', { className: 'dc-head-text' },
@@ -1611,6 +1673,13 @@ window.__ModuleLoader__.load({
           key: TAB_ID,
           locale: NS,
         }, DiskCleanerView))
+        ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({
+          name: 'sidebar.right.pane.tab.title',
+          key: TAB_ID,
+          locale: NS,
+        }, function DiskCleanerTabTitle({ t }) {
+          return t('tab.title')
+        }))
 
         ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({
           name: 'conversation.session.header.utilities',

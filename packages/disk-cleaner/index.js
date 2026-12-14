@@ -55,7 +55,6 @@ const MIN_DEPTH = 1
 const MAX_MIN_SIZE = 4 * 1024 * 1024 * 1024
 const MAX_DIRS = 60_000
 const MAX_FILES = 250_000
-const MAX_CANDIDATES = 20_000
 const TOP_FILES = 200
 const TOP_FOLDERS = 10
 
@@ -73,6 +72,8 @@ const MAX_SELECTION = 100
 /** One execution runs in the background so a slow move is still observable. */
 const EXECUTION_TTL_MS = 15 * 60 * 1000
 const MAX_EXECUTIONS = 3
+/** One filesystem write must settle within this long, or state becomes unknown. */
+const EXEC_OP_TIMEOUT_MS = 60_000
 
 /** Request body bounds. */
 const PLAN_BODY_LIMIT = 128 * 1024
@@ -105,7 +106,19 @@ const PROTECTED_FILE_NAMES = new Set([
   'usrclass.dat.log',
   'usrclass.dat.log1',
   'usrclass.dat.log2',
+  'bootmgfw.efi',
+  'bootx64.efi',
+  'bootia32.efi',
+  'bootsect.bak',
 ])
+
+/** Registry transaction logs and hive sidecars are protected by pattern. */
+function isProtectedFileName(name) {
+  return PROTECTED_FILE_NAMES.has(name)
+    || /^(ntuser|usrclass)\.dat/i.test(name)
+    || /\.regtrans-ms$/i.test(name)
+    || /\.tm\.blf$/i.test(name)
+}
 
 /** Windows path comparison is case-insensitive; other platforms are not. */
 const CASE_INSENSITIVE = process.platform === 'win32'
@@ -121,11 +134,10 @@ function pathKey(value) {
 }
 
 /**
- * Directories whose contents (and themselves) are never moved or deleted.
- * Collected once: the Host environment does not change while it runs.
- * @returns {string[]} comparison keys.
+ * Raw protected directories from the Host environment.
+ * @returns {string[]} absolute candidate paths.
  */
-function collectProtectedDirs() {
+function protectedDirCandidates() {
   const values = [
     process.env.SystemRoot,
     process.env.windir,
@@ -139,19 +151,40 @@ function collectProtectedDirs() {
   if (typeof process.env.DSH_HOME !== 'string' || process.env.DSH_HOME === '') {
     values.push(join(homedir(), '.dsh'))
   }
-  const seen = new Set()
-  const keys = []
-  for (const value of values) {
-    if (typeof value !== 'string' || value.trim() === '') continue
-    const key = pathKey(value)
-    if (seen.has(key)) continue
-    seen.add(key)
-    keys.push(key)
-  }
-  return keys
+  return values
 }
 
-const PROTECTED_DIRS = collectProtectedDirs()
+/**
+ * Resolve every protected directory through the native resolver so a junction,
+ * subst drive, or 8.3 alias cannot hide the real target from the prefix check.
+ * Both the configured path and its target are kept; if resolution fails the
+ * configured path is still protected.
+ * @returns {Promise<void>} resolution when the list is ready.
+ */
+async function initializeProtectedDirs() {
+  const seen = new Set()
+  const keys = []
+  for (const value of protectedDirCandidates()) {
+    if (typeof value !== 'string' || value.trim() === '') continue
+    const resolved = resolve(value)
+    let real = resolved
+    try {
+      real = await realpathNative(resolved)
+    } catch {
+      // Keep the configured path; resolution can fail for a missing directory.
+    }
+    for (const candidate of [resolved, real]) {
+      const key = pathKey(candidate)
+      if (seen.has(key)) continue
+      seen.add(key)
+      keys.push(key)
+    }
+  }
+  PROTECTED_DIRS = keys
+}
+
+/** Comparison keys for protected directories; filled once by apply(). */
+let PROTECTED_DIRS = []
 
 /** One operation error answered as JSON instead of a generic 500. */
 class ApiError extends Error {
@@ -257,7 +290,7 @@ function protectedFileReason(target) {
   for (const dir of PROTECTED_DIRS) {
     if (key === dir || key.startsWith(dir + sep)) return 'protected-dir'
   }
-  if (PROTECTED_FILE_NAMES.has(basename(key))) return 'protected-name'
+  if (isProtectedFileName(basename(key))) return 'protected-name'
   const relativePath = key.slice(volumeRoot.length).replace(/^[\\/]+/, '')
   if (key === volumeRoot) return 'volume-root'
   if (relativePath !== '' && !relativePath.includes(sep)) return 'volume-root'
@@ -540,6 +573,9 @@ const plans = new Map()
 /** execution id -> background execution record. */
 const executions = new Map()
 
+/** Only one file-mutating execution may run at a time. */
+let activeExecution = null
+
 /** Only one scan may run; a second start answers with the running id. */
 let activeScanId = null
 
@@ -611,7 +647,7 @@ function finalizeScan(scan, data) {
       skipped: data.skipped,
       errors: data.errors,
       truncated: data.truncated,
-      filesMatched: sorted.length,
+      filesMatched: data.matched,
       durationMs: Date.now() - scan.startedAt,
       minSize: scan.minSize,
       depth: scan.depth,
@@ -642,6 +678,7 @@ async function runScan(scan) {
   let dirs = 0
   let files = 0
   let bytes = 0
+  let matched = 0
   let skipped = 0
   let errors = 0
   let truncated = false
@@ -750,11 +787,16 @@ async function runScan(scan) {
         folderTotals.set(item.top, (folderTotals.get(item.top) ?? 0) + stats.size)
       }
       if (stats.size >= scan.minSize) {
-        if (candidates.length < MAX_CANDIDATES) {
-          candidates.push({ name: entry.name, path: full, size: stats.size, mtimeMs: stats.mtimeMs })
+        matched += 1
+        const candidate = { name: entry.name, path: full, size: stats.size, mtimeMs: stats.mtimeMs }
+        if (candidates.length < TOP_FILES) {
+          candidates.push(candidate)
+        } else if (candidate.size > candidates[candidates.length - 1].size) {
+          candidates[candidates.length - 1] = candidate
         } else {
-          truncated = true
+          continue
         }
+        candidates.sort((left, right) => right.size - left.size)
       }
       if (files % 256 === 0) publish()
     }
@@ -792,7 +834,7 @@ async function runScan(scan) {
           return
         }
         try {
-          finalizeScan(scan, { candidates, folderTotals, dirs, files, bytes, skipped, errors, truncated })
+          finalizeScan(scan, { candidates, folderTotals, dirs, files, bytes, matched, skipped, errors, truncated })
         } catch {
           scan.status = 'failed'
           scan.error = 'scan-failed'
@@ -855,22 +897,32 @@ function startScan(root, minSize, depth) {
  * @returns {Promise<void>} resolves after the source is gone.
  */
 async function crossVolumeMove(source, target, expected) {
-  await fsp.copyFile(source, target, constants.COPYFILE_EXCL)
+  await withTimeoutReject(fsp.copyFile(source, target, constants.COPYFILE_EXCL), EXEC_OP_TIMEOUT_MS)
   try {
-    const copied = await fsp.lstat(target)
-    if (!copied.isFile() || copied.size !== expected.size) {
+    const copied = await withTimeoutReject(fsp.lstat(target), EXEC_OP_TIMEOUT_MS)
+    const sourceAfter = await withTimeoutReject(fsp.lstat(source), EXEC_OP_TIMEOUT_MS)
+    if (!copied.isFile() || copied.size !== expected.size
+      || !sourceAfter.isFile() || sourceAfter.size !== expected.size
+      || Math.abs(sourceAfter.mtimeMs - expected.mtimeMs) > 1) {
       const error = new Error('copy-verify-failed')
       error.code = 'copy-verify-failed'
       throw error
     }
-    await fsp.utimes(target, expected.atime, expected.mtime)
-    await fsp.unlink(source)
+    await withTimeoutReject(fsp.utimes(target, expected.atime, expected.mtime), EXEC_OP_TIMEOUT_MS)
   } catch (error) {
     try {
-      await fsp.unlink(target)
+      await withTimeoutReject(fsp.unlink(target), EXEC_OP_TIMEOUT_MS)
     } catch {
       // The partial copy is already gone or was never created.
     }
+    throw error
+  }
+  try {
+    await withTimeoutReject(fsp.unlink(source), EXEC_OP_TIMEOUT_MS)
+  } catch (error) {
+    // The verified target is kept: the source may already be gone, or the
+    // removal timed out, so deleting the target could lose the only copy.
+    if (error?.code === 'ENOENT') return
     throw error
   }
 }
@@ -1021,7 +1073,7 @@ const LINK_FALLBACK = new Set(['EXDEV', 'EPERM', 'EACCES', 'ENOSYS', 'EOPNOTSUPP
  */
 async function moveFile(source, target, expected) {
   try {
-    await fsp.link(source, target)
+    await withTimeoutReject(fsp.link(source, target), EXEC_OP_TIMEOUT_MS)
   } catch (error) {
     if (error?.code === 'EEXIST') throw error
     if (!LINK_FALLBACK.has(error?.code)) throw error
@@ -1029,14 +1081,23 @@ async function moveFile(source, target, expected) {
     return
   }
   try {
-    await fsp.unlink(source)
+    await withTimeoutReject(fsp.unlink(source), EXEC_OP_TIMEOUT_MS)
   } catch (error) {
-    // The target is a second name for the same data; remove it so a failed
-    // move leaves exactly the original state.
+    if (error?.code === 'ENOENT') return
+    // Remove the second name only while the source still exists; if the source
+    // vanished, the target is the only copy.
+    let sourceStillExists = true
     try {
-      await fsp.unlink(target)
-    } catch {
-      // Both names remain; the result reports the failure either way.
+      await withTimeoutReject(fsp.lstat(source), FS_CALL_TIMEOUT_MS)
+    } catch (probe) {
+      if (probe?.code === 'ENOENT') sourceStillExists = false
+    }
+    if (sourceStillExists) {
+      try {
+        await withTimeoutReject(fsp.unlink(target), EXEC_OP_TIMEOUT_MS)
+      } catch {
+        // Both names remain; the result reports the failure either way.
+      }
     }
     throw error
   }
@@ -1169,7 +1230,7 @@ async function executePlan(plan, execution) {
   for (const file of plan.files) {
     if (execution.cancel) {
       execution.status = 'failed'
-      execution.error = 'execution-failed'
+      execution.error = 'cancelled'
       execution.endedAt = Date.now()
       plans.delete(plan.id)
       return
@@ -1218,10 +1279,22 @@ async function executePlan(plan, execution) {
     }
     try {
       if (plan.action === 'delete') {
-        await fsp.unlink(realPath)
-        execution.freedBytes += stats.size
+        await withTimeoutReject(fsp.unlink(realPath), EXEC_OP_TIMEOUT_MS)
+        execution.freedBytes += stats.nlink > 1 ? 0 : stats.size
       } else {
-        const target = join(destination, basename(realPath))
+        let currentDestination
+        try {
+          currentDestination = await canonicalDir(destination)
+        } catch {
+          record(file.path, false, 'destination-changed')
+          continue
+        }
+        if (pathKey(currentDestination) !== pathKey(plan.destination)
+          || protectedDestinationReason(currentDestination) !== null) {
+          record(file.path, false, 'destination-changed')
+          continue
+        }
+        const target = join(currentDestination, basename(realPath))
         try {
           await withTimeoutReject(fsp.lstat(target), FS_CALL_TIMEOUT_MS)
           record(file.path, false, 'target-exists')
@@ -1237,6 +1310,14 @@ async function executePlan(plan, execution) {
       }
       record(file.path, true)
     } catch (error) {
+      if (error?.code === 'ETIMEDOUT') {
+        record(file.path, false, 'state-unknown')
+        execution.status = 'failed'
+        execution.error = 'state-unknown'
+        execution.endedAt = Date.now()
+        plans.delete(plan.id)
+        return
+      }
       record(file.path, false, fsReason(error))
     }
   }
@@ -1260,6 +1341,8 @@ async function runExecution(plan, execution) {
     execution.error = 'execution-failed'
     execution.endedAt = Date.now()
     plans.delete(plan.id)
+  } finally {
+    if (activeExecution === execution) activeExecution = null
   }
 }
 
@@ -1280,8 +1363,10 @@ async function listDirectory(value) {
     fail(400, error?.code === 'EACCES' || error?.code === 'EPERM' ? 'not-readable' : 'list-failed')
   }
   const dirs = []
-  for (const entry of entries) {
-    if (dirs.length >= 500) break
+  const deadline = Date.now() + 15_000
+  for (const entry of entries.slice(0, 5000)) {
+    if (dirs.length >= 500 || Date.now() > deadline) break
+    if (entry.isFile() || entry.isSymbolicLink()) continue
     const full = join(dir, entry.name)
     let stats
     try {
@@ -1300,7 +1385,8 @@ async function listDirectory(value) {
  * Register the plugin's HTTP surface.
  * @param {object} ctx - Host plugin context.
  */
-export function apply(ctx) {
+export async function apply(ctx) {
+  await initializeProtectedDirs()
   // Timers and in-memory authority are plugin-owned: unloading the row or the
   // profile removes them, so a disabled plugin cannot be driven at all.
   ctx.effect(() => {
@@ -1329,6 +1415,7 @@ export function apply(ctx) {
     plans.clear()
     executions.clear()
     activeScanId = null
+    activeExecution = null
     volumeCache = { at: 0, value: null }
     suggestionCache = { at: 0, value: null }
     slowDriveLetters.clear()
@@ -1372,6 +1459,7 @@ export function apply(ctx) {
             const body = await readJsonBody(req, EXECUTE_BODY_LIMIT)
             const root = await canonicalDir(body.path)
             if (hasSkippedSegment(pathKey(root))) fail(409, 'protected-root')
+            if (protectedDestinationReason(root) !== null) fail(409, 'protected-root')
             const requestedMin = typeof body.minSize === 'number' && Number.isFinite(body.minSize)
               ? Math.round(body.minSize)
               : DEFAULT_MIN_SIZE
@@ -1396,6 +1484,12 @@ export function apply(ctx) {
             const scan = scans.get(id)
             if (scan === undefined) fail(404, 'scan-not-found')
             json(res, 200, scanView(scan))
+            return
+          }
+
+          if (req.method === 'GET' && route === '/scan/active') {
+            const running = activeScanId === null ? undefined : scans.get(activeScanId)
+            json(res, 200, running !== undefined && running.status === 'running' ? scanView(running) : { scanId: null })
             return
           }
 
@@ -1429,13 +1523,26 @@ export function apply(ctx) {
             if (body.acknowledge !== true) fail(400, 'acknowledge-required')
             const id = typeof body.planId === 'string' ? body.planId : ''
             const plan = plans.get(id)
-            if (plan === undefined || plan.used) fail(404, 'plan-not-found')
+            if (plan === undefined) fail(404, 'plan-not-found')
+            if (plan.used) {
+              const existing = typeof plan.executionId === 'string' ? executions.get(plan.executionId) : undefined
+              if (existing === undefined) fail(404, 'plan-not-found')
+              json(res, 202, {
+                executionId: existing.id,
+                action: existing.action,
+                total: existing.total,
+              })
+              return
+            }
             if (Date.now() > plan.expiresAt) {
               plans.delete(id)
               fail(410, 'plan-expired')
             }
+            if (activeExecution !== null) fail(409, 'execution-busy')
             plan.used = true
             const execution = createExecution(plan)
+            plan.executionId = execution.id
+            activeExecution = execution
             json(res, 202, {
               executionId: execution.id,
               action: execution.action,
@@ -1452,6 +1559,15 @@ export function apply(ctx) {
             const execution = executions.get(id)
             if (execution === undefined) fail(404, 'execution-not-found')
             json(res, 200, executionView(execution))
+            return
+          }
+
+          if (req.method === 'POST' && /^\/execute\/[0-9a-f-]{36}\/cancel$/.test(route)) {
+            const id = route.slice('/execute/'.length, -'/cancel'.length)
+            const execution = executions.get(id)
+            if (execution === undefined) fail(404, 'execution-not-found')
+            execution.cancel = true
+            json(res, 200, { executionId: execution.id, status: execution.status, cancelRequested: true })
             return
           }
 
