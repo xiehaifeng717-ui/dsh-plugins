@@ -64,6 +64,23 @@ window.__ModuleLoader__.load({
     /** Beijing-time weekday labels used by `Intl` with the `en-US` locale. */
     const WEEKEND = new Set(['Sat', 'Sun'])
 
+    /** Must stay in sync with the Host holiday list. */
+    const CHINA_HOLIDAYS = new Set([
+      '2025-01-01',
+      '2025-01-28', '2025-01-29', '2025-01-30', '2025-01-31', '2025-02-03', '2025-02-04',
+      '2025-04-04',
+      '2025-05-01', '2025-05-02', '2025-05-05',
+      '2025-06-02',
+      '2025-10-01', '2025-10-02', '2025-10-03', '2025-10-06', '2025-10-07', '2025-10-08',
+      '2026-01-01', '2026-01-02',
+      '2026-02-16', '2026-02-17', '2026-02-18', '2026-02-19', '2026-02-20', '2026-02-23',
+      '2026-04-06',
+      '2026-05-01', '2026-05-04', '2026-05-05',
+      '2026-06-19',
+      '2026-09-25',
+      '2026-10-01', '2026-10-02', '2026-10-05', '2026-10-06', '2026-10-07',
+    ])
+
     const CSS = [
       '.dsu-anchor{display:inline-flex;min-width:0;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px))}',
       '.dsu-pill{display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;max-width:100%;padding:1px 8px;border:none;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-variant-numeric:tabular-nums;line-height:inherit;white-space:nowrap}',
@@ -74,6 +91,7 @@ window.__ModuleLoader__.load({
       '.dsu-label{min-width:0;overflow:hidden;text-overflow:ellipsis}',
       '.dsu-sep{color:var(--dsw-alias-separator-primary);margin:0 6px}',
       '.dsu-panel{position:fixed;z-index:1100;box-sizing:border-box;width:340px;max-width:calc(100vw - 24px);padding:16px;border:0;border-radius:var(--dsw-radius-lg);background:var(--dsw-specific-menu);backdrop-filter:var(--dsw-menu-backdrop-filter);box-shadow:var(--dsw-elevation-prominent);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);cursor:default;max-height:calc(100dvh - 12px - max(12px,var(--dsh-frame-overlay-top,12px)));overflow-x:hidden;overflow-y:auto;--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2);margin:0}',
+      '.dsu-panel:focus{outline:none}',
       '.dsu-head{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin-bottom:8px;color:var(--dsw-alias-label-primary);font-weight:500}',
       '.dsu-head-label{display:inline-flex;align-items:center;gap:6px;min-width:0;white-space:nowrap}',
       '.dsu-head-label svg{width:14px;height:14px;flex:none}',
@@ -94,6 +112,7 @@ window.__ModuleLoader__.load({
       // it must not swallow the row's own click; the muted colour keeps it out
       // of the title's reading order.
       '.dsu-row-cost{pointer-events:none;color:var(--dsw-alias-label-tertiary);font-size:calc(var(--dsh-content-font-size-secondary,13px) - 3px);font-variant-numeric:tabular-nums;white-space:nowrap}',
+      '.dsu-row-hover{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px;font-variant-numeric:tabular-nums}',
     ].join('\n')
 
     const ICON = h('svg', {
@@ -150,11 +169,17 @@ window.__ModuleLoader__.load({
     function cacheHitPercent(cacheReadTokens, promptTokens) {
       if (promptTokens <= 0) return null
       if (cacheReadTokens >= promptTokens) return '100'
-      const raw = cacheReadTokens / promptTokens * 100
+      const read = BigInt(Math.max(0, Math.floor(cacheReadTokens)))
+      const prompt = BigInt(Math.floor(promptTokens))
       for (let places = 0; places <= 4; places += 1) {
         const factor = 10 ** places
-        const rounded = Math.round(raw * factor) / factor
-        if (rounded < 100) return places === 0 ? String(rounded) : rounded.toFixed(places).replace(/0+$/, '').replace(/\.$/, '')
+        const scale = BigInt(factor)
+        // Integer round-half-up: avoids 57.49999999999999 rounding down to 57.
+        const rounded = (read * 100n * scale + prompt / 2n) / prompt
+        if (rounded < 100n * scale) {
+          const value = Number(rounded) / factor
+          return places === 0 ? String(value) : value.toFixed(places).replace(/0+$/, '').replace(/\.$/, '')
+        }
       }
       return '99.9999'
     }
@@ -170,6 +195,7 @@ window.__ModuleLoader__.load({
       const absolute = Math.abs(value)
       if (!Number.isFinite(value)) return symbol + '—'
       if (absolute === 0) return symbol + '0.00'
+      if (absolute < 0.0001) return `${symbol}<0.0001`
       if (absolute >= 0.01) return symbol + value.toFixed(2)
       return symbol + value.toFixed(4)
     }
@@ -178,6 +204,9 @@ window.__ModuleLoader__.load({
     const BEIJING_CLOCK = new Intl.DateTimeFormat('en-US', {
       timeZone: 'Asia/Shanghai',
       weekday: 'short',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
       hour: '2-digit',
       minute: '2-digit',
       hourCycle: 'h23',
@@ -195,12 +224,20 @@ window.__ModuleLoader__.load({
       let weekday
       let hour = 0
       let minute = 0
+      let year
+      let month
+      let day
       for (const part of parts) {
         if (part.type === 'weekday') weekday = part.value
+        else if (part.type === 'year') year = part.value
+        else if (part.type === 'month') month = part.value
+        else if (part.type === 'day') day = part.value
         else if (part.type === 'hour') hour = Number(part.value)
         else if (part.type === 'minute') minute = Number(part.value)
       }
       if (weekday === undefined || WEEKEND.has(weekday)) return false
+      if (year === undefined || month === undefined || day === undefined) return false
+      if (CHINA_HOLIDAYS.has(`${year}-${month}-${day}`)) return false
       const minutes = hour * 60 + minute
       return (minutes >= 9 * 60 && minutes < 12 * 60)
         || (minutes >= 14 * 60 && minutes < 18 * 60)
@@ -216,6 +253,11 @@ window.__ModuleLoader__.load({
       return PRICES[model] ?? PRICES[MODEL_ALIASES[model]] ?? PRICES['deepseek-flash']
     }
 
+    /** Whether a model has its own (or an aliased) published price table. */
+    function isKnownModel(model) {
+      return PRICES[model] !== undefined || PRICES[MODEL_ALIASES[model]] !== undefined
+    }
+
     /**
      * Choose the model-aware projection, or synthesize a single-period view
      * from the legacy `tokenUsage` projection when the Host half is older.
@@ -225,8 +267,11 @@ window.__ModuleLoader__.load({
      *   whether it is the coarse legacy estimate.
      */
     function viewOf(billing, legacy) {
-      if (billing !== undefined && billing !== null && typeof billing === 'object'
-        && Object.keys(billing).length > 0) return { view: billing, fallback: false }
+      // An empty object is a valid value (a forked Session with no own usage),
+      // not a missing projection. Only a missing/non-object value falls back.
+      if (billing !== undefined && billing !== null && typeof billing === 'object') {
+        return { view: billing, fallback: false }
+      }
       if (legacy === undefined) return { view: undefined, fallback: false }
       return {
         view: { 'deepseek-flash': { [isPeak(Date.now()) ? 'peak' : 'offPeak']: legacy } },
@@ -250,10 +295,12 @@ window.__ModuleLoader__.load({
         uncached: 0, cacheRead: 0, cacheWrite: 0, output: 0, peak: 0, offPeak: 0, total: 0,
       }
       const models = []
+      const unknownModels = []
       for (const model of Object.keys(view ?? {})) {
         const periods = view[model]
         if (periods === null || typeof periods !== 'object') continue
         models.push(model)
+        if (!isKnownModel(model)) unknownModels.push(model)
         const table = priceFor(model)[currency]
         for (const period of ['peak', 'offPeak']) {
           const sample = periods[period]
@@ -275,7 +322,7 @@ window.__ModuleLoader__.load({
         }
       }
       cost.total = cost.peak + cost.offPeak
-      return { buckets, cost, models }
+      return { buckets, cost, models, unknownModels }
     }
 
     /** Observe the Chat performance-detail preference; detailed when unavailable. */
@@ -335,11 +382,7 @@ window.__ModuleLoader__.load({
       const read = useMemo(() => () => {
         try { return list?.getSnapshot() } catch { return undefined }
       }, [list])
-      const [, force] = useState(0)
-      useEffect(() => subscribe(() => { force(tick => tick + 1) }), [subscribe])
-      return typeof React.useSyncExternalStore === 'function'
-        ? React.useSyncExternalStore(subscribe, read, read)
-        : read()
+      return React.useSyncExternalStore(subscribe, read, read)
     }
 
     /**
@@ -354,9 +397,9 @@ window.__ModuleLoader__.load({
      * @returns {() => void} cancellation.
      */
     function startListWarmPoll(sessions) {
-      const MAX_ATTEMPTS = 8
-      const INTERVAL_MS = 4000
-      let attempts = 0
+      const MAX_MS = 120000
+      const started = Date.now()
+      let delay = 2000
       let handle
       const stop = () => {
         if (handle !== undefined) {
@@ -367,9 +410,9 @@ window.__ModuleLoader__.load({
       /** Whether any listed non-blank row still lacks the projection. */
       const pending = () => {
         let state
-        try { state = sessions?.list?.getSnapshot() } catch { return false }
+        try { state = sessions?.list?.getSnapshot() } catch { return true }
         const ids = state?.ids
-        if (!Array.isArray(ids) || ids.length === 0) return false
+        if (!Array.isArray(ids) || ids.length === 0) return true
         return ids.some((id) => {
           const row = state.byId?.[id]
           return row !== undefined && row.blank !== true
@@ -378,12 +421,12 @@ window.__ModuleLoader__.load({
       }
       const tick = () => {
         handle = undefined
-        if (attempts >= MAX_ATTEMPTS || !pending()) return
-        attempts += 1
-        try { void sessions?.refresh?.() } catch { /* a failed refresh retries on the next tick */ }
-        handle = setTimeout(tick, INTERVAL_MS)
+        if (Date.now() - started > MAX_MS || !pending()) return
+        try { Promise.resolve(sessions?.refresh?.()).catch(() => {}) } catch { /* retried on the next tick */ }
+        handle = setTimeout(tick, delay)
+        delay = Math.min(Math.round(delay * 1.5), 15000)
       }
-      handle = setTimeout(tick, INTERVAL_MS)
+      handle = setTimeout(tick, delay)
       return stop
     }
 
@@ -434,6 +477,7 @@ window.__ModuleLoader__.load({
         let lastLeft = null
         let lastTop = null
         const place = () => {
+          frame = 0
           const anchor = rootRef.current
           const panel = panelRef.current
           if (anchor !== null && panel !== null) {
@@ -464,11 +508,26 @@ window.__ModuleLoader__.load({
               }
             }
           }
-          frame = window.requestAnimationFrame(place)
         }
-        // Place synchronously so the first paint already sits above the pill.
+        const schedule = () => {
+          if (frame === 0) frame = window.requestAnimationFrame(place)
+        }
+        // Place synchronously so the first paint already sits above the pill,
+        // then measure only when the viewport or either element changes.
         place()
-        return () => { window.cancelAnimationFrame(frame) }
+        const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null
+        if (observer !== null) {
+          if (rootRef.current !== null) observer.observe(rootRef.current)
+          if (panelRef.current !== null) observer.observe(panelRef.current)
+        }
+        window.addEventListener('resize', schedule)
+        window.addEventListener('scroll', schedule, true)
+        return () => {
+          if (frame !== 0) window.cancelAnimationFrame(frame)
+          observer?.disconnect()
+          window.removeEventListener('resize', schedule)
+          window.removeEventListener('scroll', schedule, true)
+        }
       }, [open, panelRef, rootRef])
     }
 
@@ -480,8 +539,18 @@ window.__ModuleLoader__.load({
       const panelRef = useRef(null)
       useDismiss(rootRef, panelRef, open, setOpen)
       useAnchoredPosition(rootRef, panelRef, open)
+      useEffect(() => {
+        if (!open) return undefined
+        const previous = document.activeElement
+        panelRef.current?.focus()
+        return () => {
+          if (previous !== null && typeof previous.focus === 'function' && previous.isConnected !== false) {
+            previous.focus()
+          }
+        }
+      }, [open])
 
-      const { buckets, cost, models } = costsFromView(billing, currency)
+      const { buckets, cost, models, unknownModels } = costsFromView(billing, currency)
       const usd = currency === 'usd'
       const totalText = t('count', { count: formatCompact(total, t) })
       const cacheHitText = cacheHit === null ? null : t('cacheHit.text', { percent: cacheHit })
@@ -489,9 +558,11 @@ window.__ModuleLoader__.load({
       const countText = value => t('count', { count: formatExact(value, t) })
       const pricingNote = fallback
         ? t('pricing.fallback')
-        : t('pricing.note', {
-          models: models.length > 0 ? models.join(' / ') : t('model.none'),
-        })
+        : unknownModels.length > 0
+          ? t('pricing.unknown', { models: unknownModels.join(' / ') })
+          : t('pricing.note', {
+            models: models.length > 0 ? models.join(' / ') : t('model.none'),
+          })
 
       const label = h('span', { className: 'dsu-label' },
         totalText,
@@ -513,7 +584,7 @@ window.__ModuleLoader__.load({
         className: 'dsu-switch',
         role: 'switch',
         'aria-checked': usd,
-        'aria-label': t('switch.label'),
+        'aria-label': t(usd ? 'switch.toCny' : 'switch.toUsd'),
         title: t('switch.title'),
         onClick: () => { setCurrency(usd ? 'cny' : 'usd') },
       },
@@ -567,7 +638,9 @@ window.__ModuleLoader__.load({
         ref: panelRef,
         className: 'dsu-panel',
         role: 'dialog',
+        'aria-modal': 'true',
         'aria-label': t('title'),
+        tabIndex: -1,
       },
       head,
       h('div', { className: 'dsu-rule', 'aria-hidden': true }),
@@ -623,15 +696,18 @@ window.__ModuleLoader__.load({
       'number.groupSeparator': ',',
       'number.thousand': '{value}K',
       'number.million': '{value}M',
-      'switch.label': '按美元显示金额',
+      'switch.toUsd': '切换为美元显示',
+      'switch.toCny': '切换为人民币显示',
       'switch.title': '按实际模型的峰谷单价估算；点击切换人民币 / 美元',
-      'pricing.note': '按 {models} 的峰谷单价估算；峰时为北京时间周一至周五 09:00–12:00、14:00–18:00（法定节假日暂按工作日计）',
+      'pricing.note': '按 {models} 的峰谷单价估算；峰时为北京时间周一至周五 09:00–12:00、14:00–18:00（不含已发布的法定节假日）',
       'pricing.fallback': '旧版 Host 投影：按 deepseek-flash 当前时段估算，等待新投影',
+      'pricing.unknown': '模型 {models} 未内置价目，以下金额按 deepseek-flash 估算',
       'split.peak': '峰时',
       'split.offPeak': '谷时',
       'split.fallback': '旧投影：当前时段估算',
       'model.none': '未知模型',
       'badge.title': '本会话预计花费 {cost}（按峰谷单价估算）',
+      'badge.title.unknown': '本会话预计花费 {cost}（含未内置价目模型，按 deepseek-flash 估算）',
     }
 
     const en = {
@@ -646,15 +722,40 @@ window.__ModuleLoader__.load({
       'number.groupSeparator': ',',
       'number.thousand': '{value}K',
       'number.million': '{value}M',
-      'switch.label': 'Show amounts in US dollars',
+      'switch.toUsd': 'Show amounts in US dollars',
+      'switch.toCny': 'Show amounts in Chinese yuan',
       'switch.title': 'Estimated with each request model’s peak/off-peak rates; switch between CNY and USD',
-      'pricing.note': 'Estimated with {models} peak/off-peak rates; peak is Beijing time Mon–Fri 09:00–12:00 and 14:00–18:00 (holidays are not excluded yet)',
+      'pricing.note': 'Estimated with {models} peak/off-peak rates; peak is Beijing time Mon–Fri 09:00–12:00 and 14:00–18:00 (published public holidays excluded)',
       'pricing.fallback': 'Legacy Host projection: estimated with deepseek-flash at the current window while the new projection loads',
+      'pricing.unknown': 'No built-in price for {models}; amounts below are estimated with deepseek-flash',
       'split.peak': 'Peak',
       'split.offPeak': 'Off-peak',
       'split.fallback': 'Legacy projection: current-window estimate',
       'model.none': 'Unknown model',
       'badge.title': 'Estimated spend for this session: {cost} (peak/off-peak rates)',
+      'badge.title.unknown': 'Estimated spend for this session: {cost} (includes models without a built-in price, estimated with deepseek-flash)',
+    }
+
+    /**
+     * One sidebar spend entry. The trailing variant is the compact amount; the
+     * hover-card variant is rendered only while the row's hover card is open.
+     */
+    function SessionCostBadge(props) {
+      const t = typeof props.t === 'function'
+        ? props.t
+        : (_key, params) => (params?.cost ?? '')
+      const state = useSessionList(props.list)
+      const billing = state?.byId?.[props.sessionId]?.projectionValues?.usageBilling
+      const { view } = viewOf(billing, undefined)
+      if (view === undefined) return null
+      const { cost, unknownModels } = costsFromView(view, 'cny')
+      if (!(cost.total > 0)) return null
+      const money = formatMoney(cost.total, 'cny')
+      const hover = props.variant === 'hover'
+      const title = t(unknownModels.length > 0 ? 'badge.title.unknown' : 'badge.title', { cost: money })
+      return h('span', hover
+        ? { className: 'dsu-row-hover' }
+        : { className: 'dsu-row-cost', 'aria-label': title }, hover ? title : money)
     }
 
     return {
@@ -696,27 +797,23 @@ window.__ModuleLoader__.load({
 
         // Sidebar Session-row spend badge. The row hands over its own
         // `sessionId`; the amount comes from that row's summary projection, so
-        // pricing a Session never opens it and costs no extra request. A row
-        // whose log predates the projection has no cached state and renders
-        // nothing rather than a misleading ¥0.
+        // pricing a Session never opens it and costs no extra request. The
+        // trailing seat is hidden while the row is hovered, so the full text
+        // also appears in the row's hover card.
         ctx.slots.inject('sidebar.session.row.trailing', () => ctx.slots.register({
           name: 'sidebar.session.row.trailing',
           id: 'usage-cost',
           order: 20,
           locale: NS,
-        }, function SessionCostBadge(props) {
-          const t = typeof props.t === 'function'
-            ? props.t
-            : (_key, params) => (params?.cost ?? '')
-          const state = useSessionList(ctx.sessions?.list)
-          const billing = state?.byId?.[props.sessionId]?.projectionValues?.usageBilling
-          const { view } = viewOf(billing, undefined)
-          if (view === undefined) return null
-          const { cost } = costsFromView(view, 'cny')
-          if (!(cost.total > 0)) return null
-          const money = formatMoney(cost.total, 'cny')
-          return h('span', { className: 'dsu-row-cost', title: t('badge.title', { cost: money }) }, money)
-        }))
+          inject: () => ({ list: ctx.sessions?.list }),
+        }, SessionCostBadge))
+        ctx.slots.inject('sidebar.session.row.hover', () => ctx.slots.register({
+          name: 'sidebar.session.row.hover',
+          id: 'usage-cost',
+          order: 20,
+          locale: NS,
+          inject: () => ({ variant: 'hover', list: ctx.sessions?.list }),
+        }, SessionCostBadge))
       },
     }
   },

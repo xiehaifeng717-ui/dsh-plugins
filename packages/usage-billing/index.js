@@ -1,13 +1,12 @@
 /**
- * Host half of usage-billing 2.0.0.
+ * Host half of usage-billing 2.1.2.
  *
  * Registers one client-visible session projection that folds every settled
  * model attempt by its completion time and its actual model:
  *
  * - `peak` / `offPeak` follow Beijing time: Monday–Friday, 09:00–12:00 and
- *   14:00–18:00 are peak; everything else (including weekends) is off-peak.
- *   Chinese statutory holidays are intentionally not modelled yet, so a
- *   weekday holiday is currently priced as peak.
+ *   14:00–18:00 are peak; everything else (including weekends and the
+ *   published Chinese statutory holiday periods) is off-peak.
  * - Each assistant message carries its provider/model source, so a session that
  *   switches models is priced with the model that actually produced each
  *   request. Attempts without a committed message use the route of the latest
@@ -30,16 +29,40 @@ const WEEKEND = new Set(['Sat', 'Sun'])
 const BEIJING_CLOCK = new Intl.DateTimeFormat('en-US', {
   timeZone: 'Asia/Shanghai',
   weekday: 'short',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
   hour: '2-digit',
   minute: '2-digit',
   hourCycle: 'h23',
 })
 
 /**
+ * Published Chinese statutory holiday periods for the years this plugin ships
+ * rates for. Update this list when the State Council announces the next year.
+ * Weekends are already off-peak; only weekday dates need to be listed.
+ */
+const CHINA_HOLIDAYS = new Set([
+  '2025-01-01',
+  '2025-01-28', '2025-01-29', '2025-01-30', '2025-01-31', '2025-02-03', '2025-02-04',
+  '2025-04-04',
+  '2025-05-01', '2025-05-02', '2025-05-05',
+  '2025-06-02',
+  '2025-10-01', '2025-10-02', '2025-10-03', '2025-10-06', '2025-10-07', '2025-10-08',
+  '2026-01-01', '2026-01-02',
+  '2026-02-16', '2026-02-17', '2026-02-18', '2026-02-19', '2026-02-20', '2026-02-23',
+  '2026-04-06',
+  '2026-05-01', '2026-05-04', '2026-05-05',
+  '2026-06-19',
+  '2026-09-25',
+  '2026-10-01', '2026-10-02', '2026-10-05', '2026-10-06', '2026-10-07',
+])
+
+/**
  * Whether one completion timestamp falls in a peak window.
  *
- * Peak windows are 09:00–12:00 and 14:00–18:00 Beijing time on weekdays.
- * Statutory holidays are not excluded yet; weekends are always off-peak.
+ * Peak windows are 09:00–12:00 and 14:00–18:00 Beijing time on weekdays,
+ * excluding published statutory holiday periods.
  * @param {number} time - completion time in epoch milliseconds.
  * @returns {boolean} true when the request is billed at peak rates.
  */
@@ -49,12 +72,20 @@ export function isPeak(time) {
   let weekday
   let hour = 0
   let minute = 0
+  let year
+  let month
+  let day
   for (const part of parts) {
     if (part.type === 'weekday') weekday = part.value
+    else if (part.type === 'year') year = part.value
+    else if (part.type === 'month') month = part.value
+    else if (part.type === 'day') day = part.value
     else if (part.type === 'hour') hour = Number(part.value)
     else if (part.type === 'minute') minute = Number(part.value)
   }
   if (weekday === undefined || WEEKEND.has(weekday)) return false
+  if (year === undefined || month === undefined || day === undefined) return false
+  if (CHINA_HOLIDAYS.has(`${year}-${month}-${day}`)) return false
   const minutes = hour * 60 + minute
   return (minutes >= 9 * 60 && minutes < 12 * 60)
     || (minutes >= 14 * 60 && minutes < 18 * 60)
@@ -184,8 +215,46 @@ export function foldEvent(state, event) {
   return { ...state, totals, last: { turn, step, model, period, buckets } }
 }
 
-/** Host state schema; the registry only uses this for checkpoint restore. */
-const identitySchema = { parse: value => value }
+/** Whether a value is a plain JSON object. */
+function isObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+/** Whether one period bucket holds four finite non-negative token counts. */
+function isBucket(value) {
+  return isObject(value) && BUCKETS.every(key =>
+    typeof value[key] === 'number' && Number.isFinite(value[key]) && value[key] >= 0)
+}
+
+/** Whether a model → { peak, offPeak } table is well formed. */
+function isModelTotals(totals) {
+  return isObject(totals) && Object.values(totals).every(periods =>
+    isObject(periods) && isBucket(periods.peak) && isBucket(periods.offPeak))
+}
+
+/**
+ * Reject malformed cached state so the State Map discards the row and refolds
+ * from `init` instead of letting `foldEvent` throw later.
+ */
+const stateSchema = {
+  parse(value) {
+    if (!isObject(value) || !isModelTotals(value.totals)
+      || !(value.route === null || isObject(value.route))
+      || !(value.last === null || isObject(value.last))
+      || !Number.isSafeInteger(value.skip) || value.skip < 0) {
+      throw new TypeError('invalid usage billing state')
+    }
+    return value
+  },
+}
+
+/** Reject malformed cached views so a corrupt row is skipped, not rendered. */
+const viewSchema = {
+  parse(value) {
+    if (!isModelTotals(value)) throw new TypeError('invalid usage billing view')
+    return value
+  },
+}
 
 /**
  * The v2 projection definition, client-visible as `usageBilling`.
@@ -206,7 +275,7 @@ const identitySchema = { parse: value => value }
 export const usageBillingProjection = {
   key: 'usageBilling',
   stateVersion: 2,
-  stateSchema: identitySchema,
+  stateSchema,
   init: (_header, inheritedEventCount) => ({
     totals: {},
     route: null,
@@ -215,7 +284,7 @@ export const usageBillingProjection = {
   }),
   apply: foldEvent,
   wire: {
-    viewSchema: identitySchema,
+    viewSchema,
     view: state => state.totals,
   },
 }
@@ -226,12 +295,14 @@ export const usageBillingProjection = {
  * A Session-list row serves cold projections only from cached checkpoints, so a
  * Session whose log predates this projection — or whose row was written at
  * `stateVersion` 1 — carries no `usageBilling` value and the Sidebar badge stays
- * blank until someone opens that Session. This one-time background pass opens
- * each stored Session the way the Host does (the `sessionData` State Map seeds
- * the cells from the cache rows and folds the rest of the log on first read)
- * and asks `sessionProjectionCache.write` for the refreshed record, which is the
- * 0.3 replacement for the removed `coldSnapshot` API. Later starts skip rows
- * that already carry the current version.
+ * blank until someone opens that Session. This background pass opens each
+ * stored Session read-only (the `sessionData` State Map seeds the cells from
+ * the cache rows and folds the rest of the log on first read) and asks
+ * `sessionProjectionCache.write` for the refreshed record. `write` reads the
+ * Session's header and `readonlyView().getStates()` and skips the live flush
+ * for a non-live view, so its input is a small read-only facade: warming never
+ * takes a write handle and never mutates a Session log. Rows that are missing,
+ * stale behind the stored log, or from an older stateVersion are backfilled.
  * @param {object} cache - sessionProjectionCache service.
  * @param {object} projections - sessionProjections service.
  * @param {object} persistence - sessionPersistence service.
@@ -253,28 +324,33 @@ async function warmBillingHistory(cache, projections, persistence, sessionData, 
   for (const snapshot of snapshots) {
     if (signal.aborted) return
     if (snapshot.formatStatus === 'migration-required') continue
+    if (sessions.get(snapshot.header.id) !== undefined) continue
     let cached
     try {
       cached = projections.getProjectionsFromCache(snapshot.header, ['usageBilling'])
     } catch {
       cached = undefined
     }
-    if (cached !== undefined && cached.values?.usageBilling !== undefined) continue
-    let data
+    const cachedSeq = cached?.meta?.usageBilling?.seq
+    const eventCount = snapshot.eventCount
+    const fresh = cached !== undefined && cached.values?.usageBilling !== undefined
+      && (typeof eventCount !== 'number' || (typeof cachedSeq === 'number' && cachedSeq >= eventCount - 1))
+    if (fresh) continue
     try {
-      data = await sessionData.open(snapshot.header.id, { mode: 'write', signal })
-      // Preparing the Session folds every registered state to the log end; the
-      // cache then stores that cut. The Session is never entered or announced,
-      // so this pass cannot make a cold Session live.
-      const session = sessions.prepare(data, { mode: 'restore' })
-      await data.flush()
-      await cache.write(session)
+      const data = await sessionData.open(snapshot.header.id, { mode: 'read', signal })
+      // Only the fields `sessionProjectionCache.write` reads; no write handle,
+      // no log repair, no live Session.
+      const view = {
+        id: data.header.id,
+        header: data.header,
+        inheritedEventCount: data.inheritedEventCount,
+        readonlyView: () => data,
+      }
+      await cache.write(view)
       warmed += 1
     } catch (error) {
       if (signal.aborted) return
       logger?.warn?.(`usage-billing: warm failed for ${String(snapshot.header.id)}`, error)
-    } finally {
-      if (data !== undefined) await data.close().catch(() => {})
     }
   }
   if (warmed > 0) logger?.info?.(`usage-billing: billing history warmed for ${warmed} session(s)`)
@@ -298,7 +374,7 @@ export async function apply(ctx) {
   const sessions = ctx.get('sessions')
   if (cache !== undefined && persistence !== undefined && sessionData !== undefined && sessions !== undefined
     && typeof cache.write === 'function' && typeof sessionData.open === 'function'
-    && typeof sessions.prepare === 'function'
+    && typeof sessions.get === 'function'
     && typeof ctx.sessionProjections.getProjectionsFromCache === 'function') {
     ctx.effect(() => {
       const controller = new AbortController()

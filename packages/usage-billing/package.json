@@ -1,11 +1,11 @@
 {
   "name": "@xiehaifeng717-ui/usage-billing",
-  "version": "2.1.1",
+  "version": "2.1.2",
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/xiehaifeng717-ui/dsh-plugins.git", "directory": "packages/usage-billing" },
   "private": true,
   "type": "module",
-  "description": "Model-aware peak/off-peak RMB/USD billing in the composer Token usage dialog.",
+  "description": "Model-aware peak/off-peak RMB/USD billing in the composer Token usage dialog, plus a sidebar Session spend badge.",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
