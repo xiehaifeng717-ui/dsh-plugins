@@ -1,9 +1,9 @@
 /* Office Studio — browser half.
  *
- * One `conversation.view` tab: a form that captures what the user wants, a
- * prompt that hands the actual authoring to the Session's agent (Office
- * skills), a preview pane, and an export dialog. The Host half owns the job
- * directory and the HTTP surface; this half never writes files itself.
+ * One right-Sidebar tab: a form that captures what the user wants, a prompt
+ * that hands the actual authoring to the Session's agent (the office skill),
+ * a preview pane, and an export dialog. The Host half owns the job directory
+ * and the HTTP surface; this half never writes files itself.
  */
 
 window.__ModuleLoader__.load({
@@ -43,6 +43,9 @@ window.__ModuleLoader__.load({
 
     /** Once the document exists, keep polling this long for its preview.pdf. */
     const PREVIEW_GRACE_MS = 2 * 60 * 1000
+
+    /** Markdown preview ceiling; larger files are refused instead of buffered. */
+    const MAX_MARKDOWN_CHARS = 5 * 1024 * 1024
 
     const CSS = [
       // ---- design tokens -------------------------------------------------
@@ -422,7 +425,7 @@ window.__ModuleLoader__.load({
         }
       }
 
-      return h('div', { className: 'osm-select-wrap', ref: rootRef },
+      return h('div', { className: 'osm-select-wrap', ref: rootRef, onKeyDown },
         h('button', {
           type: 'button',
           className: 'osm-select',
@@ -431,7 +434,6 @@ window.__ModuleLoader__.load({
           onClick: () => {
             if (open) { close() } else { setOpen(true); setActive(options.indexOf(value)) }
           },
-          onKeyDown,
         },
         h('span', { className: 'osm-select-value' }, labelOf(value)),
         h('span', { className: 'osm-caret', 'aria-hidden': true })),
@@ -444,6 +446,7 @@ window.__ModuleLoader__.load({
               className: 'osm-option',
               'aria-selected': id === value,
               'data-active': index === active,
+              onFocus: () => { setActive(index) },
               onMouseEnter: () => { setActive(index) },
               onClick: () => { choose(id) },
             }, h('span', null, labelOf(id)))))
@@ -469,14 +472,31 @@ window.__ModuleLoader__.load({
       const [notice, setNotice] = useState('')
       const [exporting, setExporting] = useState(false)
       const [exportState, setExportState] = useState(null)
+      const [exportError, setExportError] = useState('')
       const [expanded, setExpanded] = useState(false)
+      const [watching, setWatching] = useState(false)
       const zoomCloseRef = useRef(null)
       const pollRef = useRef(0)
+      const requestSeq = useRef(0)
+      const watchAbortRef = useRef(null)
+      const previousFocusRef = useRef(null)
       /** Cleared on unmount so an awaited `generate` cannot restart the poll. */
       const mountedRef = useRef(true)
 
-      /** The Session's working directory, read from the catalog. */
-      const cwd = useMemo(() => {
+      const tabInfo = typeof props.useTabInfo === 'function' ? props.useTabInfo() : null
+      const DocumentPortal = typeof props.useDocumentPortal === 'function' ? props.useDocumentPortal() : null
+
+      /** The Session's working directory, subscribed so a late catalog fill is seen. */
+      const subscribeSessions = useMemo(() => (listener) => {
+        if (typeof props.sessionList?.subscribe !== 'function') return () => {}
+        try {
+          const dispose = props.sessionList.subscribe(listener)
+          return typeof dispose === 'function' ? dispose : () => {}
+        } catch {
+          return () => {}
+        }
+      }, [props.sessionList])
+      const readCwd = useMemo(() => () => {
         try {
           const state = props.sessionList?.getSnapshot?.()
           return state?.byId?.[sessionId]?.cwd
@@ -484,9 +504,22 @@ window.__ModuleLoader__.load({
           return undefined
         }
       }, [props.sessionList, sessionId])
+      const cwd = React.useSyncExternalStore(subscribeSessions, readCwd, readCwd)
 
       // A job is "fresh" until the user edits the form again.
       const spec = job?.spec ?? null
+
+      /** Cancel any active watcher and its pending timer. */
+      const abortWatch = () => {
+        if (watchAbortRef.current !== null) {
+          watchAbortRef.current.abort()
+          watchAbortRef.current = null
+        }
+        if (pollRef.current !== 0) {
+          clearTimeout(pollRef.current)
+          pollRef.current = 0
+        }
+      }
 
       /** Refresh the recent-job list for this workspace. */
       const loadJobs = async () => {
@@ -494,29 +527,51 @@ window.__ModuleLoader__.load({
         try {
           const body = await requestJson(`/office-studio/jobs?cwd=${encodeURIComponent(cwd)}`)
           setJobs(Array.isArray(body.jobs) ? body.jobs : [])
-        } catch {
-          // A missing directory simply means no jobs yet.
+        } catch (failure) {
+          if (mountedRef.current) setError(t('error.jobsFailed'))
         }
       }
 
       /** Read one job and, for Markdown, fetch its source for the pane. */
-      const loadJob = async (jobId) => {
+      const loadJob = async (jobId, options = {}) => {
         // The poll can fire while the panel is closing; a late write would land
         // on an unmounted component and revive a stale interval.
         if (!mountedRef.current) return null
         if (cwd === undefined) return null
         const body = await requestJson(`/office-studio/jobs/${jobId}?cwd=${encodeURIComponent(cwd)}`)
-        if (!mountedRef.current) return null
+        if (!mountedRef.current || (options.token !== undefined && options.token !== requestSeq.current)) return null
         setJob(body)
         const artifact = body.artifacts?.[0]
         if (artifact !== undefined && /\.(md|markdown)$/i.test(artifact.name)) {
           try {
+            const timeout = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+              ? AbortSignal.timeout(20000)
+              : undefined
+            const signal = options.signal !== undefined && timeout !== undefined
+              && typeof AbortSignal.any === 'function'
+              ? AbortSignal.any([options.signal, timeout])
+              : (options.signal ?? timeout)
             const response = await fetch(
               `/office-studio/file?cwd=${encodeURIComponent(cwd)}&jobId=${encodeURIComponent(jobId)}&name=${encodeURIComponent(artifact.name)}`,
-              { credentials: 'same-origin', cache: 'no-store' },
+              { credentials: 'same-origin', cache: 'no-store', ...(signal === undefined ? {} : { signal }) },
             )
-            setMarkdown(response.ok ? await response.text() : '')
+            if (!response.ok) throw new Error('preview failed')
+            const length = Number(response.headers.get('content-length'))
+            if (Number.isFinite(length) && length > MAX_MARKDOWN_CHARS) {
+              setMarkdown('')
+              setError(t('error.previewTooLarge'))
+              return body
+            }
+            const text = await response.text()
+            if (text.length > MAX_MARKDOWN_CHARS) {
+              setMarkdown('')
+              setError(t('error.previewTooLarge'))
+              return body
+            }
+            if (!mountedRef.current || (options.token !== undefined && options.token !== requestSeq.current)) return null
+            setMarkdown(text)
           } catch {
+            if (!mountedRef.current || (options.token !== undefined && options.token !== requestSeq.current)) return null
             setMarkdown('')
           }
         } else {
@@ -535,15 +590,16 @@ window.__ModuleLoader__.load({
       }, [kind])
 
       /**
-       * Stop any running poll when the view unmounts.
-       *
-       * `watch` is started from an awaited `generate`, so it can run after the
-       * panel was closed; the mounted flag keeps a stale interval from writing
-       * state into an unmounted component.
+       * Stop any running poll when the view unmounts. The setup side restores
+       * the flag so React StrictMode's setup → cleanup → setup cycle works.
        */
-      useEffect(() => () => {
-        mountedRef.current = false
-        if (pollRef.current !== 0) clearTimeout(pollRef.current)
+      useEffect(() => {
+        mountedRef.current = true
+        return () => {
+          mountedRef.current = false
+          requestSeq.current += 1
+          abortWatch()
+        }
       }, [])
 
       /**
@@ -556,37 +612,74 @@ window.__ModuleLoader__.load({
        */
       const watch = (jobId, jobKind) => {
         if (!mountedRef.current) return
-        if (pollRef.current !== 0) clearTimeout(pollRef.current)
+        abortWatch()
+        setWatching(true)
+        const token = ++requestSeq.current
+        const controller = new AbortController()
+        watchAbortRef.current = controller
         const started = Date.now()
         const needsPreview = jobKind !== 'md'
         let artifactSeenAt = 0
-        // One request in flight at a time: a fixed interval would stack requests
-        // behind a slow Host and then apply their answers out of order.
+        let lastSignature = ''
+        let stableTicks = 0
+        let failures = 0
+        // One request in flight at a time and one generation token: a fixed
+        // interval would stack requests, and a late answer from an old job
+        // must never overwrite the current preview.
         const tick = async () => {
           pollRef.current = 0
-          if (!mountedRef.current) return
+          if (!mountedRef.current || token !== requestSeq.current) return
           try {
-            const body = await loadJob(jobId)
-            if (!mountedRef.current) return
+            const body = await loadJob(jobId, { token, signal: controller.signal })
+            if (!mountedRef.current || token !== requestSeq.current) return
             if (body !== null) {
-              const hasArtifact = (body.artifacts?.length ?? 0) > 0
+              failures = 0
+              const artifact = body.artifacts?.[0]
+              const hasTarget = artifact !== undefined
+              const signature = hasTarget ? `${artifact.name}:${artifact.size}:${artifact.mtime}` : ''
+              if (signature === '') {
+                lastSignature = ''
+                stableTicks = 0
+              } else if (signature === lastSignature) {
+                stableTicks += 1
+              } else {
+                lastSignature = signature
+                stableTicks = 1
+              }
+              const artifactReady = hasTarget && stableTicks >= 2
               const hasPreview = body.preview !== undefined
-              const done = hasArtifact && (!needsPreview || hasPreview)
-              if (hasArtifact && artifactSeenAt === 0) artifactSeenAt = Date.now()
+              const done = artifactReady && (!needsPreview || hasPreview)
+              if (hasTarget && artifactSeenAt === 0) artifactSeenAt = Date.now()
               // A slow Office conversion can take longer than a few ticks; keep
               // asking for the preview until the grace window closes instead of
               // dropping it six seconds after the document appears.
-              const previewTimedOut = needsPreview && hasArtifact && !hasPreview
+              const previewTimedOut = needsPreview && hasTarget && !hasPreview
                 && Date.now() - artifactSeenAt > PREVIEW_GRACE_MS
-              if (done || previewTimedOut || Date.now() - started > PRODUCING_HORIZON_MS) {
+              if (done || previewTimedOut) {
+                setWatching(false)
                 void loadJobs()
+                return
+              }
+              if (Date.now() - started > PRODUCING_HORIZON_MS) {
+                setWatching(false)
+                setJob(current => (current?.jobId === jobId ? { ...current, phase: 'expired' } : current))
+                setError(t('error.timedOut'))
                 return
               }
             }
           } catch {
-            // Keep polling: the Host may be mid-write.
+            if (!mountedRef.current || token !== requestSeq.current) return
+            failures += 1
+            if (failures >= 3) {
+              setWatching(false)
+              setJob(current => (current?.jobId === jobId ? { ...current, phase: 'failed' } : current))
+              setError(t('error.pollFailed'))
+              return
+            }
           }
-          if (mountedRef.current) pollRef.current = setTimeout(tick, POLL_MS)
+          if (!mountedRef.current || token !== requestSeq.current) return
+          const delay = failures === 0 ? POLL_MS : Math.min(POLL_MS * 2 ** failures, 8000)
+          pollRef.current = setTimeout(tick, delay)
         }
         pollRef.current = setTimeout(tick, POLL_MS)
       }
@@ -601,9 +694,13 @@ window.__ModuleLoader__.load({
           setError(t('error.noSession'))
           return
         }
+        abortWatch()
+        setWatching(false)
+        requestSeq.current += 1
         setBusy(true)
         setError('')
         setNotice('')
+        setExportError('')
         setMarkdown('')
         setJob(null)
         try {
@@ -652,19 +749,34 @@ window.__ModuleLoader__.load({
         }
       }
 
+      /** Stop waiting for the current job; the agent may still finish writing. */
+      const stopWatching = () => {
+        requestSeq.current += 1
+        abortWatch()
+        setWatching(false)
+        setJob(current => (current?.phase === 'producing' ? { ...current, phase: 'cancelled' } : current))
+        setNotice(t('notice.stopped'))
+      }
+
       /** Open one earlier job from the recent list. */
       const openJob = async (jobId) => {
+        abortWatch()
+        setWatching(false)
+        const token = ++requestSeq.current
         setError('')
         setNotice('')
         try {
-          const body = await loadJob(jobId)
+          const body = await loadJob(jobId, { token })
+          if (token !== requestSeq.current) return
           if (body !== null) {
             const kind = body.spec?.kind ?? 'docx'
             const noArtifact = (body.artifacts?.length ?? 0) === 0
             const createdAt = body.spec?.createdAt
             const recent = Number.isFinite(createdAt) && Date.now() - createdAt < PRODUCING_HORIZON_MS
             const noPreview = kind !== 'md' && body.preview === undefined
-            if (noArtifact || (recent && noPreview)) watch(jobId, kind)
+            if (body.phase === 'producing' || (recent && noArtifact) || (recent && noPreview)) {
+              watch(jobId, kind)
+            }
           }
         } catch (failure) {
           setError(failure instanceof Error ? failure.message : String(failure))
@@ -680,6 +792,7 @@ window.__ModuleLoader__.load({
       const startExport = () => {
         const artifact = job?.artifacts?.[0]
         if (artifact === undefined || cwd === undefined) return
+        setExportError('')
         setExportState({
           destDir: `${cwd.replace(/[\\/]+$/, '')}/exports`,
           filename: artifact.name,
@@ -709,11 +822,15 @@ window.__ModuleLoader__.load({
         }
         document.addEventListener('keydown', onKeyDown)
         const previousOverflow = document.body.style.overflow
+        previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
         document.body.style.overflow = 'hidden'
         if (zoomCloseRef.current !== null) zoomCloseRef.current.focus()
         return () => {
           document.removeEventListener('keydown', onKeyDown)
           document.body.style.overflow = previousOverflow
+          const previous = previousFocusRef.current
+          previousFocusRef.current = null
+          if (previous !== null && previous.isConnected === true) previous.focus()
         }
       }, [expanded])
 
@@ -722,12 +839,17 @@ window.__ModuleLoader__.load({
         setExpanded(false)
       }, [job?.jobId])
 
+      const tabVisible = tabInfo === null || tabInfo.tab.visible === true
+      useEffect(() => {
+        if (!tabVisible) setExpanded(false)
+      }, [tabVisible])
+
       /** Perform the copy the dialog describes. */
       const confirmExport = async () => {
         const artifact = job?.artifacts?.[0]
         if (artifact === undefined || exportState === null) return
         setExporting(true)
-        setError('')
+        setExportError('')
         try {
           const body = await requestJson(`/office-studio/jobs/${job.jobId}/export`, {
             method: 'POST',
@@ -743,10 +865,15 @@ window.__ModuleLoader__.load({
           setNotice(t('notice.exported', { path: body.path }))
           setExportState(null)
         } catch (failure) {
-          if (failure?.status === 409) {
-            setError(t('error.exists'))
+          const code = failure?.body?.error
+          if (code === 'same-file') {
+            setExportError(t('error.sameFile'))
+          } else if (code === 'destination-not-file') {
+            setExportError(t('error.destinationNotFile'))
+          } else if (failure?.status === 409) {
+            setExportError(t('error.exists'))
           } else {
-            setError(failure instanceof Error ? failure.message : String(failure))
+            setExportError(failure instanceof Error ? failure.message : String(failure))
           }
         } finally {
           setExporting(false)
@@ -755,12 +882,16 @@ window.__ModuleLoader__.load({
 
       const artifact = job?.artifacts?.[0]
       const previewName = job?.preview
+      const generating = job?.phase === 'producing' || watching
       const fileUrl = (name) => cwd === undefined || job === null
         ? ''
         : `/office-studio/file?cwd=${encodeURIComponent(cwd)}&jobId=${encodeURIComponent(job.jobId)}&name=${encodeURIComponent(name)}`
 
       const emptyPane = (() => {
         if (job === null) return t('pane.empty')
+        if (job.phase === 'expired') return t('pane.expired')
+        if (job.phase === 'failed') return t('pane.failed')
+        if (job.phase === 'cancelled') return t('pane.cancelled')
         if (artifact === undefined) return t('pane.producing')
         return t('pane.noPreview')
       })()
@@ -786,6 +917,24 @@ window.__ModuleLoader__.load({
       /** Only real preview content is worth putting on a full window. */
       const canExpand = artifact !== undefined
         && (previewName !== undefined || /\.(md|markdown)$/i.test(artifact.name))
+      const zoomBody = expanded && canExpand
+        ? h('div', {
+          className: 'osm-zoom',
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-label': t('pane.previewTitle'),
+          title: spec?.target ?? t('pane.title'),
+        },
+        h('div', { className: 'osm-zoom-body' }, pane),
+        h('button', {
+          type: 'button',
+          className: 'osm-icon-button osm-zoom-close',
+          ref: zoomCloseRef,
+          title: t('pane.close'),
+          'aria-label': t('pane.close'),
+          onClick: () => { setExpanded(false) },
+        }, CLOSE_ICON))
+        : null
 
       return h('div', { className: 'osm-root' },
         h('div', { className: 'osm-head' },
@@ -832,9 +981,12 @@ window.__ModuleLoader__.load({
             h('button', {
               type: 'button',
               className: 'osm-primary',
-              disabled: busy,
+              disabled: busy || generating,
               onClick: () => { void generate() },
             }, busy ? t('action.generating') : t('action.generate')),
+            generating
+              ? h('button', { type: 'button', className: 'osm-ghost', onClick: stopWatching }, t('action.stopWaiting'))
+              : null,
             artifact !== undefined
               ? h('button', { type: 'button', className: 'osm-ghost', onClick: startExport }, t('action.export'))
               : null),
@@ -874,23 +1026,10 @@ window.__ModuleLoader__.load({
         // The expanded preview is portalled so the sidebar's own overflow cannot
         // clip it, and it is the only place the content is rendered while open,
         // so a PDF is never mounted twice.
-        expanded && canExpand
-          ? createPortal(h('div', {
-            className: 'osm-zoom',
-            role: 'dialog',
-            'aria-modal': 'true',
-            'aria-label': t('pane.previewTitle'),
-            title: spec?.target ?? t('pane.title'),
-          },
-          h('div', { className: 'osm-zoom-body' }, pane),
-          h('button', {
-            type: 'button',
-            className: 'osm-icon-button osm-zoom-close',
-            ref: zoomCloseRef,
-            title: t('pane.close'),
-            'aria-label': t('pane.close'),
-            onClick: () => { setExpanded(false) },
-          }, CLOSE_ICON)), document.body)
+        zoomBody !== null
+          ? (DocumentPortal !== null
+            ? h(DocumentPortal, null, zoomBody)
+            : createPortal(zoomBody, document.body))
           : null,
 
         exportState === null ? null : h('div', { className: 'osm-dialog-mask', onClick: () => { if (!exporting) setExportState(null) } },
@@ -917,6 +1056,7 @@ window.__ModuleLoader__.load({
                 onChange: event => { setExportState({ ...exportState, overwrite: event.target.checked }) },
               }),
               t('export.overwrite')),
+            exportError === '' ? null : h('div', { className: 'osm-error', role: 'alert' }, exportError),
             h('div', { className: 'osm-dialog-actions' },
               h('button', { type: 'button', className: 'osm-ghost', disabled: exporting, onClick: () => { setExportState(null) } }, t('export.cancel')),
               h('button', { type: 'button', className: 'osm-primary', disabled: exporting, onClick: () => { void confirmExport() } }, exporting ? t('export.copying') : t('export.confirm'))))))
@@ -957,10 +1097,14 @@ window.__ModuleLoader__.load({
       'template.guide': '说明文档',
       'action.generate': '生成',
       'action.generating': '提交中…',
+      'action.stopWaiting': '停止等待',
       'action.export': '导出…',
       'pane.title': '预览',
       'pane.empty': '左侧填写需求后点「生成」，文件会先落在工作区的 .dsh-office 目录里',
       'pane.producing': '正在生成，通常需要几十秒…',
+      'pane.expired': '超过 30 分钟没有产物，已停止等待；可以重新生成或检查会话。',
+      'pane.failed': '读取进度失败，已停止自动刷新；可以重新打开这个任务。',
+      'pane.cancelled': '已停止等待；agent 可能仍在后台生成。',
       'pane.noPreview': '已生成，但没有预览文件。可以直接导出。',
       'pane.previewTitle': '文档预览',
       'pane.expand': '最大化预览',
@@ -969,6 +1113,7 @@ window.__ModuleLoader__.load({
       'jobs.title': '最近生成',
       'notice.submitted': '已把需求发给当前会话，正在生成…',
       'notice.exported': '已导出到 {path}',
+      'notice.stopped': '已停止等待；如果 agent 之后写完文件，重新打开该任务即可看到。',
       'export.title': '导出文件',
       'export.dir': '目标文件夹',
       'export.filename': '文件名',
@@ -980,6 +1125,12 @@ window.__ModuleLoader__.load({
       'error.noSession': '当前会话尚未就绪',
       'error.promptFailed': '需求没能发送到会话，请重试',
       'error.exists': '目标位置已有同名文件，勾选「已存在时覆盖」或改名',
+      'error.jobsFailed': '无法读取最近生成列表',
+      'error.timedOut': '等待产物超时，已停止刷新',
+      'error.pollFailed': '连续多次无法连接 Host，已停止刷新',
+      'error.previewTooLarge': 'Markdown 文件过大，未在面板中预览',
+      'error.sameFile': '导出的目标就是源文件自身，已拒绝',
+      'error.destinationNotFile': '目标位置不是普通文件，已拒绝覆盖',
     }
 
     const en = {
@@ -1017,10 +1168,14 @@ window.__ModuleLoader__.load({
       'template.guide': 'Guide',
       'action.generate': 'Generate',
       'action.generating': 'Sending…',
+      'action.stopWaiting': 'Stop waiting',
       'action.export': 'Export…',
       'pane.title': 'Preview',
       'pane.empty': 'Describe what you need, then press Generate. The file lands in the workspace’s .dsh-office folder first.',
       'pane.producing': 'Generating — this usually takes under a minute…',
+      'pane.expired': 'No output after 30 minutes; stopped waiting. Generate again or check the Session.',
+      'pane.failed': 'Could not read progress; stopped refreshing. Reopen this job to try again.',
+      'pane.cancelled': 'Stopped waiting; the agent may still be writing in the background.',
       'pane.noPreview': 'Generated without a preview file. You can still export it.',
       'pane.previewTitle': 'Document preview',
       'pane.expand': 'Maximize preview',
@@ -1029,6 +1184,7 @@ window.__ModuleLoader__.load({
       'jobs.title': 'Recent',
       'notice.submitted': 'Sent to this Session — generating now…',
       'notice.exported': 'Exported to {path}',
+      'notice.stopped': 'Stopped waiting; if the agent finishes later, reopen this job to see it.',
       'export.title': 'Export file',
       'export.dir': 'Destination folder',
       'export.filename': 'File name',
@@ -1040,6 +1196,12 @@ window.__ModuleLoader__.load({
       'error.noSession': 'This Session is not ready yet',
       'error.promptFailed': 'The request could not be sent to the Session; try again',
       'error.exists': 'A file with that name already exists — tick “Overwrite” or rename it',
+      'error.jobsFailed': 'Could not read the recent jobs list',
+      'error.timedOut': 'Timed out waiting for the file; stopped refreshing',
+      'error.pollFailed': 'Could not reach the Host repeatedly; stopped refreshing',
+      'error.previewTooLarge': 'The Markdown file is too large to preview in the panel',
+      'error.sameFile': 'The export destination is the source file itself; refused',
+      'error.destinationNotFile': 'The destination exists but is not a regular file; refused',
     }
 
     return {
@@ -1092,6 +1254,13 @@ window.__ModuleLoader__.load({
             }
           },
         }, OfficeStudioView))
+        ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({
+          name: 'sidebar.right.pane.tab.title',
+          key: TAB_ID,
+          locale: NS,
+        }, function OfficeTabTitle({ t }) {
+          return t('tab.title')
+        }))
 
         // The entry point: the conversation header's utilities seat, beside the
         // buttons it visually belongs to. Opens (or reveals) the desk tab.

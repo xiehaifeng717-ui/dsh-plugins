@@ -1,9 +1,9 @@
 {
   "name": "@xiehaifeng717-ui/office-studio",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "type": "module",
-  "description": "A document-making tab for DSH: fill in what you need, the Session's agent builds a Word/Excel/PowerPoint/Markdown file with the Office skills, preview it inline, then export it where you choose.",
+  "description": "A document-making panel in DSH's right sidebar: fill in what you need, the Session's agent builds a Word/Excel/PowerPoint/Markdown file with the office skill, preview it inline, then export it where you choose.",
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/xiehaifeng717-ui/dsh-plugins.git", "directory": "packages/office-studio" },
   "exports": {
@@ -29,7 +29,7 @@
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-api-session-controller",
         "@deepseek-ai/dsh-client-ui-conversation",
-      "@deepseek-ai/dsh-client-ui-sidebar-right"
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
       ]
     }
   }
