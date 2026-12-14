@@ -1,6 +1,6 @@
 # Token 峰谷计费 / Peak/off-peak token billing
 
-[English](#english) | 中文 · v2.1.0
+[English](#english) | 中文 · v2.1.1
 
 ## 中文
 

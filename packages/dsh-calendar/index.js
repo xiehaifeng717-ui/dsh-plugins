@@ -135,17 +135,21 @@ const tokenActivityProjection = {
  * A Session list row serves cold projections only from cached checkpoints. A
  * Session whose log predates this projection has no `tokenActivity` row, so it
  * would be missing from the heatmap until someone opens it. This one-time
- * background pass reads each stored log and folds it through
- * `sessionProjectionCache.coldSnapshot`, which seeds the already-checkpointed
- * units and writes the refreshed record back. Later starts skip rows that
- * already carry the key.
+ * background pass opens each stored Session the way the Host does (the
+ * `sessionData` State Map seeds the cells from the cache rows and folds the rest
+ * of the log on first read) and asks `sessionProjectionCache.write` for the
+ * refreshed record, which is the 0.3 replacement for the removed `coldSnapshot`
+ * API. Later starts skip rows that already carry the key.
  * @param {object} cache - sessionProjectionCache service.
+ * @param {object} projections - sessionProjections service.
  * @param {object} persistence - sessionPersistence service.
+ * @param {object} sessionData - sessionData service.
+ * @param {object} sessions - sessions (store) service.
  * @param {object | undefined} logger - Host logger.
  * @param {AbortSignal} signal - plugin-lifetime cancellation.
  * @returns {Promise<void>} resolution after the pass or cancellation.
  */
-async function warmActivityHistory(cache, persistence, logger, signal) {
+async function warmActivityHistory(cache, projections, persistence, sessionData, sessions, logger, signal) {
   let snapshots
   try {
     snapshots = await persistence.list({ signal })
@@ -159,22 +163,26 @@ async function warmActivityHistory(cache, persistence, logger, signal) {
     if (snapshot.formatStatus === 'migration-required') continue
     let cached
     try {
-      cached = cache.cachedSnapshot(snapshot.header, ['tokenActivity'])
+      cached = projections.getProjectionsFromCache(snapshot.header, ['tokenActivity'])
     } catch {
       cached = undefined
     }
     if (cached !== undefined && cached.values?.tokenActivity !== undefined) continue
-    let handle
+    let data
     try {
-      handle = await persistence.open(snapshot.header.id, 'read', { signal })
-      const { events } = await handle.read(0, undefined, { signal })
-      cache.coldSnapshot(snapshot.header, handle.inheritedEventCount, events)
+      data = await sessionData.open(snapshot.header.id, { mode: 'write', signal })
+      // Preparing the Session folds every registered state to the log end; the
+      // cache then stores that cut. The Session is never entered or announced,
+      // so this pass cannot make a cold Session live.
+      const session = sessions.prepare(data, { mode: 'restore' })
+      await data.flush()
+      await cache.write(session)
       warmed += 1
     } catch (error) {
       if (signal.aborted) return
       logger?.warn?.(`dsh-calendar: token activity warm failed for ${String(snapshot.header.id)}`, error)
     } finally {
-      if (handle !== undefined) await handle.close().catch(() => {})
+      if (data !== undefined) await data.close().catch(() => {})
     }
   }
   if (warmed > 0) logger?.info?.(`dsh-calendar: token activity history warmed for ${warmed} session(s)`)
@@ -428,10 +436,17 @@ export async function apply(ctx) {
   await ctx.sessionProjections.register(tokenActivityProjection)
   const cache = ctx.get('sessionProjectionCache')
   const persistence = ctx.get('sessionPersistence')
-  if (cache !== undefined && persistence !== undefined && typeof cache.coldSnapshot === 'function') {
+  const sessionData = ctx.get('sessionData')
+  const sessions = ctx.get('sessions')
+  // Capability checks only: a Host that renames or removes one of these keeps the
+  // projection live and simply skips the cold-history warm.
+  if (cache !== undefined && persistence !== undefined && sessionData !== undefined && sessions !== undefined
+    && typeof cache.write === 'function' && typeof sessionData.open === 'function'
+    && typeof sessions.prepare === 'function'
+    && typeof ctx.sessionProjections.getProjectionsFromCache === 'function') {
     ctx.effect(() => {
       const controller = new AbortController()
-      void warmActivityHistory(cache, persistence, ctx.logger, controller.signal)
+      void warmActivityHistory(cache, ctx.sessionProjections, persistence, sessionData, sessions, ctx.logger, controller.signal)
       return () => controller.abort()
     }, 'dsh-calendar: warm token activity history')
   }

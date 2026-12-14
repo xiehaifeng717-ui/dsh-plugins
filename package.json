@@ -1,5 +1,8 @@
 {
   "name": "dsh-plugins",
   "private": true,
-  "description": "My deepseek harness plugins"
+  "description": "My deepseek harness plugins",
+  "scripts": {
+    "check": "node scripts/check-dsh-compat.mjs"
+  }
 }

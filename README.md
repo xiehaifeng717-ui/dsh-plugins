@@ -8,10 +8,10 @@
 
 | 插件 | 版本 | 功能 | 安装标识 |
 |---|---|---|---|
-| [office-studio](packages/office-studio) | 0.2.0 | 会话**右侧栏**的文档制作台：填需求 → 当前会话的 agent 用 Office 技能生成 Word/Excel/PowerPoint/Markdown → 内嵌预览 → 导出时选路径 | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/office-studio` |
-| [usage-billing](packages/usage-billing) | 2.1.0 | 输入框 Token 用量弹窗的峰谷计价（RMB / USD），以及侧栏每个会话的花费徽标 | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/usage-billing` |
-| [dsh-calendar](packages/dsh-calendar) | 1.6.8 | 日历 + 滚动 365 天 Token 活动热力图（含账户级 Platform 用量） | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/dsh-calendar` |
-| [disk-cleaner](packages/disk-cleaner) | 0.1.0 | 右侧栏磁盘清理：只读扫描大文件，授权 + 二次确认后移动或永久删除；透明面板、无 agent 工具 | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/disk-cleaner` |
+| [office-studio](packages/office-studio) | 0.2.1 | 会话**右侧栏**的文档制作台：填需求 → 当前会话的 agent 用 Office 技能生成 Word/Excel/PowerPoint/Markdown → 内嵌预览 → 导出时选路径 | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/office-studio` |
+| [usage-billing](packages/usage-billing) | 2.1.1 | 输入框 Token 用量弹窗的峰谷计价（RMB / USD），以及侧栏每个会话的花费徽标 | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/usage-billing` |
+| [dsh-calendar](packages/dsh-calendar) | 1.6.9 | 日历 + 滚动 365 天 Token 活动热力图（含账户级 Platform 用量） | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/dsh-calendar` |
+| [disk-cleaner](packages/disk-cleaner) | 0.1.1 | 右侧栏磁盘清理：只读扫描大文件，授权 + 二次确认后移动或永久删除；透明面板、无 agent 工具 | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/disk-cleaner` |
 
 ## 安装
 
@@ -37,7 +37,14 @@ Web 版把 `desktop` 换成自己的 profile 名。注意 `#` 后面的内容要
 
 ### 要求
 
-- DSH **0.2.2-rc.5**（各插件在 `package.json` 的 `engines.dsh` 里声明）
+- DSH **0.3.0-rc.1** 或更新版本（当前测试版本）。
+- 本仓库插件**故意不声明 `engines.dsh`**：声明任何版本范围都会在下一次 DSH 升级（尤其是 alpha/rc）时把插件整批拦下。没有该声明时 DSH 允许插件在任何版本加载，插件内部用能力检测适配 API 变化。
+- 升级 DSH 后先跑一次兼容检查，确认没有把版本门禁加回来：
+
+```bash
+node scripts/check-dsh-compat.mjs
+```
+
 - 仓库必须保持 **public**，私有仓库直装需要额外的 GitHub token
 
 ## 仓库结构
@@ -74,10 +81,10 @@ dsh plugin --profile desktop add link:/e/dsh/dsh_workspace/dsh-plugins/packages/
 ## 约定
 
 - 包名统一为 `@xiehaifeng717-ui/<插件名>`
-- 每个插件的 `package.json` 必须包含 `engines.dsh`、`license`、`repository.directory`
+- 每个插件的 `package.json` 必须包含 `license`、`repository.directory`；**不要写 `engines.dsh`**（见「要求」与 `scripts/check-dsh-compat.mjs`）
 - 不使用 `workspace:*` 依赖，保证 GitHub 直装可用
 - 提交信息用 `feat(<插件>): ...` / `fix(<插件>): ...`
-- 每个插件独立打 tag，格式 `<插件名>-v<版本>`，例如 `dsh-calendar-v1.6.8`
+- 每个插件独立打 tag，格式 `<插件名>-v<版本>`，例如 `dsh-calendar-v1.6.9`
 
 ## 新插件开工检查清单
 
@@ -95,12 +102,11 @@ dsh plugin --profile desktop add link:/e/dsh/dsh_workspace/dsh-plugins/packages/
 
 新包至少要包含：`package.json`、`cordis.patch.yml`、`index.js`（Host 半边）、`client.js`（浏览器半边）、`locale/zh.json`、`locale/en.json`、`icon.svg`、`README.md`。
 
-`package.json` 里这三段不能少：
+`package.json` 里这几段不能少（**没有** `engines`）：
 
 ```json
 {
   "private": true,
-  "engines": { "dsh": "^0.2.2-rc.5" },
   "repository": { "type": "git", "url": "https://github.com/xiehaifeng717-ui/dsh-plugins.git", "directory": "packages/<插件名>" },
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },

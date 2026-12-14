@@ -226,17 +226,22 @@ export const usageBillingProjection = {
  * A Session-list row serves cold projections only from cached checkpoints, so a
  * Session whose log predates this projection — or whose row was written at
  * `stateVersion` 1 — carries no `usageBilling` value and the Sidebar badge stays
- * blank until someone opens that Session. This one-time background pass reads
- * each stored log and folds it through `sessionProjectionCache.coldSnapshot`,
- * which seeds the already-checkpointed units and writes the refreshed record
- * back. Later starts skip rows that already carry the current version.
+ * blank until someone opens that Session. This one-time background pass opens
+ * each stored Session the way the Host does (the `sessionData` State Map seeds
+ * the cells from the cache rows and folds the rest of the log on first read)
+ * and asks `sessionProjectionCache.write` for the refreshed record, which is the
+ * 0.3 replacement for the removed `coldSnapshot` API. Later starts skip rows
+ * that already carry the current version.
  * @param {object} cache - sessionProjectionCache service.
+ * @param {object} projections - sessionProjections service.
  * @param {object} persistence - sessionPersistence service.
+ * @param {object} sessionData - sessionData service.
+ * @param {object} sessions - sessions (store) service.
  * @param {object | undefined} logger - Host logger.
  * @param {AbortSignal} signal - plugin-lifetime cancellation.
  * @returns {Promise<void>} resolution after the pass or cancellation.
  */
-async function warmBillingHistory(cache, persistence, logger, signal) {
+async function warmBillingHistory(cache, projections, persistence, sessionData, sessions, logger, signal) {
   let snapshots
   try {
     snapshots = await persistence.list({ signal })
@@ -250,22 +255,26 @@ async function warmBillingHistory(cache, persistence, logger, signal) {
     if (snapshot.formatStatus === 'migration-required') continue
     let cached
     try {
-      cached = cache.cachedSnapshot(snapshot.header, ['usageBilling'])
+      cached = projections.getProjectionsFromCache(snapshot.header, ['usageBilling'])
     } catch {
       cached = undefined
     }
     if (cached !== undefined && cached.values?.usageBilling !== undefined) continue
-    let handle
+    let data
     try {
-      handle = await persistence.open(snapshot.header.id, 'read', { signal })
-      const { events } = await handle.read(0, undefined, { signal })
-      cache.coldSnapshot(snapshot.header, handle.inheritedEventCount, events)
+      data = await sessionData.open(snapshot.header.id, { mode: 'write', signal })
+      // Preparing the Session folds every registered state to the log end; the
+      // cache then stores that cut. The Session is never entered or announced,
+      // so this pass cannot make a cold Session live.
+      const session = sessions.prepare(data, { mode: 'restore' })
+      await data.flush()
+      await cache.write(session)
       warmed += 1
     } catch (error) {
       if (signal.aborted) return
       logger?.warn?.(`usage-billing: warm failed for ${String(snapshot.header.id)}`, error)
     } finally {
-      if (handle !== undefined) await handle.close().catch(() => {})
+      if (data !== undefined) await data.close().catch(() => {})
     }
   }
   if (warmed > 0) logger?.info?.(`usage-billing: billing history warmed for ${warmed} session(s)`)
@@ -281,14 +290,19 @@ export async function apply(ctx) {
 
   // Cold rows serve projections only from cached checkpoints, so Sessions the
   // cache does not already cover would show no Sidebar amount until opened.
-  // Both services are optional: a Host without the cache simply keeps the
-  // open-Session behaviour.
+  // Every service below is optional and detected by capability, so a Host that
+  // renames or removes one keeps the open-Session behaviour instead of failing.
   const cache = ctx.get('sessionProjectionCache')
   const persistence = ctx.get('sessionPersistence')
-  if (cache !== undefined && persistence !== undefined && typeof cache.coldSnapshot === 'function') {
+  const sessionData = ctx.get('sessionData')
+  const sessions = ctx.get('sessions')
+  if (cache !== undefined && persistence !== undefined && sessionData !== undefined && sessions !== undefined
+    && typeof cache.write === 'function' && typeof sessionData.open === 'function'
+    && typeof sessions.prepare === 'function'
+    && typeof ctx.sessionProjections.getProjectionsFromCache === 'function') {
     ctx.effect(() => {
       const controller = new AbortController()
-      void warmBillingHistory(cache, persistence, ctx.logger, controller.signal)
+      void warmBillingHistory(cache, ctx.sessionProjections, persistence, sessionData, sessions, ctx.logger, controller.signal)
       return () => controller.abort()
     }, 'usage-billing: warm billing history')
   }
