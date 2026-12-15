@@ -41,6 +41,8 @@ $script:PetDragOffsetX = 0.0
 $script:PetDragOffsetY = 0.0
 $script:PetMenuWindow = $null
 $script:PetBubbleUntil = 0.0
+$script:PetLastStateText = ''
+$script:PetLastResetRequest = 0.0
 
 function New-PetBrush {
   param([byte]$A, [byte]$R, [byte]$G, [byte]$B)
@@ -59,6 +61,8 @@ $script:PetBubbleBgBrush = New-PetBrush 246 31 33 48
 $script:PetBubbleBorderBrush = New-PetBrush 34 255 255 255
 $script:PetBubbleTextBrush = New-PetBrush 255 246 247 252
 $script:PetBubbleMutedBrush = New-PetBrush 255 184 188 208
+
+. (Join-Path $PSScriptRoot 'whale-pet-settings.ps1')
 
 $bitmap = New-Object System.Windows.Media.Imaging.BitmapImage
 $bitmap.BeginInit()
@@ -179,6 +183,10 @@ function Load-PetState {
     $state = $raw | ConvertFrom-Json
     if ($null -eq $state) { return }
     $names = $state.PSObject.Properties.Name
+    $script:PetLastStateText = $raw
+    if ($names -contains 'resetRequest') {
+      try { $script:PetLastResetRequest = [double]$state.resetRequest } catch { }
+    }
     if ($names -contains 'locked') { $script:PetLocked = [bool]$state.locked }
     if ($names -contains 'idleEnabled') { $script:PetIdleEnabled = [bool]$state.idleEnabled }
     if (($names -contains 'left') -and ($names -contains 'top')) {
@@ -202,7 +210,7 @@ function Save-PetState {
       New-Item -ItemType Directory -Path $dir -Force | Out-Null
     }
     $payload = [ordered]@{
-      version = 1
+      version = 2
       left = [math]::Round($script:PetWindow.Left, 2)
       top = [math]::Round($script:PetWindow.Top, 2)
       locked = [bool]$script:PetLocked
@@ -212,6 +220,7 @@ function Save-PetState {
     $tmp = "$($script:PetStatePath).tmp"
     [System.IO.File]::WriteAllText($tmp, $json, (New-Object System.Text.UTF8Encoding($false)))
     Move-Item -LiteralPath $tmp -Destination $script:PetStatePath -Force
+    $script:PetLastStateText = $json
   } catch { }
 }
 
@@ -364,13 +373,19 @@ function Invoke-PetMenuCommand {
       $script:PetLocked = -not $script:PetLocked
       Hide-PetSpeech
       Save-PetState
+      Update-PetSettingsControls
     }
     'idle' {
       $script:PetIdleEnabled = -not $script:PetIdleEnabled
       Save-PetState
+      Update-PetSettingsControls
     }
     'say' {
       Show-PetSpeech
+    }
+    'settings' {
+      Hide-PetSpeech
+      Show-PetSettingsWindow
     }
     'exit' {
       $script:PetWindow.Close()
@@ -417,6 +432,7 @@ function Add-PetMenuItem {
   $icon.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Left
   $icon.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
   $icon.SnapsToDevicePixels = $true
+  $icon.IsHitTestVisible = $false
   [System.Windows.Controls.Grid]::SetColumn($icon, 0)
   $grid.Children.Add($icon) | Out-Null
 
@@ -427,6 +443,7 @@ function Add-PetMenuItem {
   $labelBlock.Foreground = $script:PetPrimaryBrush
   $labelBlock.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
   $labelBlock.TextTrimming = [System.Windows.TextTrimming]::CharacterEllipsis
+  $labelBlock.IsHitTestVisible = $false
   [System.Windows.Controls.Grid]::SetColumn($labelBlock, 1)
   $grid.Children.Add($labelBlock) | Out-Null
 
@@ -438,6 +455,7 @@ function Add-PetMenuItem {
     $hintBlock.Foreground = $script:PetMenuMutedBrush
     $hintBlock.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
     $hintBlock.Margin = [System.Windows.Thickness]::new(12, 0, 2, 0)
+    $hintBlock.IsHitTestVisible = $false
     [System.Windows.Controls.Grid]::SetColumn($hintBlock, 2)
     $grid.Children.Add($hintBlock) | Out-Null
   }
@@ -519,6 +537,7 @@ function New-PetMenuWindow {
   Add-PetMenuItem -Stack $stack -Label '待机微动效' -Hint $idleHint -Command 'idle' -IconData 'M 1.5,8 L 4.5,8 L 6,4 L 8.5,12 L 10,8 L 14.5,8'
   Add-PetMenuItem -Stack $stack -Label '再说一句' -Command 'say' -IconData 'M 3,4 L 13,4 L 13,11 L 7.5,11 L 4.5,13 L 4.5,11 L 3,11 Z'
   Add-PetMenuDivider -Stack $stack
+  Add-PetMenuItem -Stack $stack -Label '设置…' -Command 'settings' -IconData 'M 2,5 H 14 M 2,11 H 14 M 5.5,3 V 7 M 10.5,9 V 13'
   Add-PetMenuItem -Stack $stack -Label '退出桌宠' -Command 'exit' -IconData 'M 4,4 L 12,12 M 12,4 L 4,12'
   return $menuWindow
 }
@@ -630,7 +649,9 @@ $window.Add_Closing({
   try { Save-PetState } catch { }
   Close-PetMenu
   Hide-PetSpeech
+  try { Close-PetSettingsWindow } catch { }
   try { $script:PetFrameTimer.Stop() } catch { }
+  try { $script:PetStateSyncTimer.Stop() } catch { }
 })
 
 # ---------- Per-frame transforms: idle breathing/sway + click bounce ----------
@@ -673,6 +694,7 @@ $script:PetFrameTimer.Add_Tick({
 
 $window.Add_Loaded({
   $script:PetFrameTimer.Start()
+  $script:PetStateSyncTimer.Start()
   $script:PetWindow.Topmost = $true
 })
 

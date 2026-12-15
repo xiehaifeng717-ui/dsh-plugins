@@ -1,0 +1,578 @@
+﻿# Settings window for whale-pet. Dot-sourced by whale-pet-window.ps1 so the
+# helpers share its script scope, WPF types, brushes, and window geometry.
+
+$script:PetSettingsWindow = $null
+$script:PetSettingsNavItems = @()
+$script:PetSettingsPages = @()
+$script:PetSettingsCurrentPage = -1
+$script:PetSettingsIdleTrack = $null
+$script:PetSettingsIdleKnob = $null
+$script:PetSettingsLockTrack = $null
+$script:PetSettingsLockKnob = $null
+
+$script:PetSettingsPanelBrush = New-PetBrush 250 25 31 47
+$script:PetSettingsCardBrush = New-PetBrush 168 16 22 36
+$script:PetSettingsCardBorderBrush = New-PetBrush 26 255 255 255
+$script:PetSettingsTextSecondaryBrush = New-PetBrush 255 176 182 202
+$script:PetSettingsMutedBrush = New-PetBrush 255 132 141 162
+$script:PetSettingsNavHoverBrush = New-PetBrush 22 255 255 255
+$script:PetSettingsNavSelectedBrush = New-PetBrush 255 61 112 134
+$script:PetSettingsAccentBrush = New-PetBrush 255 79 146 168
+$script:PetSettingsToggleOffBrush = New-PetBrush 255 73 81 101
+$script:PetSettingsButtonBrush = New-PetBrush 255 45 53 73
+$script:PetSettingsButtonHoverBrush = New-PetBrush 255 59 69 94
+$script:PetSettingsButtonBorderBrush = New-PetBrush 46 255 255 255
+$script:PetSettingsBadgeBrush = New-PetBrush 255 53 62 84
+$script:PetSettingsBadgeTextBrush = New-PetBrush 255 189 196 214
+$script:PetSettingsOverlayBrush = New-PetBrush 112 7 11 21
+$script:PetSettingsInputBrush = New-PetBrush 255 58 68 91
+
+function Set-PetToggleVisual {
+  param($Track, $Knob, [bool]$On)
+  if ($null -eq $Track -or $null -eq $Knob) { return }
+  if ($On) {
+    $Track.Background = $script:PetSettingsAccentBrush
+    $Knob.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Right
+    $Knob.Margin = [System.Windows.Thickness]::new(0, 0, 3, 0)
+  } else {
+    $Track.Background = $script:PetSettingsToggleOffBrush
+    $Knob.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Left
+    $Knob.Margin = [System.Windows.Thickness]::new(3, 0, 0, 0)
+  }
+}
+
+function Update-PetSettingsControls {
+  Set-PetToggleVisual -Track $script:PetSettingsIdleTrack -Knob $script:PetSettingsIdleKnob -On ([bool]$script:PetIdleEnabled)
+  Set-PetToggleVisual -Track $script:PetSettingsLockTrack -Knob $script:PetSettingsLockKnob -On ([bool]$script:PetLocked)
+}
+
+function New-PetToggleControl {
+  $track = New-Object System.Windows.Controls.Border
+  $track.Width = 38
+  $track.Height = 22
+  $track.CornerRadius = [System.Windows.CornerRadius]::new(11)
+  $track.Background = $script:PetSettingsToggleOffBrush
+  $track.Cursor = [System.Windows.Input.Cursors]::Hand
+  $track.Focusable = $false
+  $knob = New-Object System.Windows.Shapes.Ellipse
+  $knob.Width = 16
+  $knob.Height = 16
+  $knob.Fill = [System.Windows.Media.Brushes]::White
+  $knob.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+  $knob.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Left
+  $knob.Margin = [System.Windows.Thickness]::new(3, 0, 0, 0)
+  $knob.IsHitTestVisible = $false
+  $track.Child = $knob
+  return [pscustomobject]@{ Track = $track; Knob = $knob }
+}
+
+function New-PetPillButton {
+  param([string]$Text)
+  $button = New-Object System.Windows.Controls.Border
+  $button.CornerRadius = [System.Windows.CornerRadius]::new(8)
+  $button.Background = $script:PetSettingsButtonBrush
+  $button.BorderBrush = $script:PetSettingsButtonBorderBrush
+  $button.BorderThickness = [System.Windows.Thickness]::new(1)
+  $button.Padding = [System.Windows.Thickness]::new(12, 5, 12, 5)
+  $button.Cursor = [System.Windows.Input.Cursors]::Hand
+  $button.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+  $label = New-Object System.Windows.Controls.TextBlock
+  $label.Text = $Text
+  $label.FontFamily = $script:PetFontFamily
+  $label.FontSize = 12.5
+  $label.Foreground = $script:PetPrimaryBrush
+  $label.IsHitTestVisible = $false
+  $button.Child = $label
+  $normal = $script:PetSettingsButtonBrush
+  $hover = $script:PetSettingsButtonHoverBrush
+  $button.Add_MouseEnter({ param($s, $e) if ($null -ne $s) { $s.Background = $hover } })
+  $button.Add_MouseLeave({ param($s, $e) if ($null -ne $s) { $s.Background = $normal } })
+  return $button
+}
+
+function New-PetBadge {
+  param([string]$Text = '即将推出')
+  $badge = New-Object System.Windows.Controls.Border
+  $badge.CornerRadius = [System.Windows.CornerRadius]::new(6)
+  $badge.Background = $script:PetSettingsBadgeBrush
+  $badge.Padding = [System.Windows.Thickness]::new(8, 3, 8, 3)
+  $badge.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+  $label = New-Object System.Windows.Controls.TextBlock
+  $label.Text = $Text
+  $label.FontFamily = $script:PetFontFamily
+  $label.FontSize = 11.5
+  $label.Foreground = $script:PetSettingsBadgeTextBrush
+  $badge.Child = $label
+  return $badge
+}
+
+function New-PetValueText {
+  param([string]$Text)
+  $label = New-Object System.Windows.Controls.TextBlock
+  $label.Text = $Text
+  $label.FontFamily = $script:PetFontFamily
+  $label.FontSize = 12.5
+  $label.Foreground = $script:PetPrimaryBrush
+  $label.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+  $label.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Right
+  $label.TextAlignment = [System.Windows.TextAlignment]::Right
+  return $label
+}
+
+function New-PetSettingsRow {
+  param(
+    [string]$Title,
+    [string]$Description,
+    [System.Windows.FrameworkElement]$Control = $null,
+    [bool]$Last = $false
+  )
+  $row = New-Object System.Windows.Controls.Border
+  $row.Padding = [System.Windows.Thickness]::new(18, 12, 18, 12)
+  if (-not $Last) {
+    $row.BorderBrush = $script:PetSettingsCardBorderBrush
+    $row.BorderThickness = [System.Windows.Thickness]::new(0, 0, 0, 1)
+  }
+
+  $grid = New-Object System.Windows.Controls.Grid
+  $textColumn = New-Object System.Windows.Controls.ColumnDefinition
+  $textColumn.Width = [System.Windows.GridLength]::new(1, [System.Windows.GridUnitType]::Star)
+  $controlColumn = New-Object System.Windows.Controls.ColumnDefinition
+  $controlColumn.Width = [System.Windows.GridLength]::Auto
+  $grid.ColumnDefinitions.Add($textColumn)
+  $grid.ColumnDefinitions.Add($controlColumn)
+
+  $textStack = New-Object System.Windows.Controls.StackPanel
+  $textStack.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+  $titleBlock = New-Object System.Windows.Controls.TextBlock
+  $titleBlock.Text = $Title
+  $titleBlock.FontFamily = $script:PetFontFamily
+  $titleBlock.FontSize = 14
+  $titleBlock.FontWeight = [System.Windows.FontWeights]::SemiBold
+  $titleBlock.Foreground = $script:PetPrimaryBrush
+  $textStack.Children.Add($titleBlock) | Out-Null
+
+  if (-not [string]::IsNullOrEmpty($Description)) {
+    $descBlock = New-Object System.Windows.Controls.TextBlock
+    $descBlock.Text = $Description
+    $descBlock.FontFamily = $script:PetFontFamily
+    $descBlock.FontSize = 12
+    $descBlock.Foreground = $script:PetSettingsTextSecondaryBrush
+    $descBlock.TextWrapping = [System.Windows.TextWrapping]::Wrap
+    $descBlock.LineHeight = 18
+    $descBlock.Margin = [System.Windows.Thickness]::new(0, 3, 0, 0)
+    $textStack.Children.Add($descBlock) | Out-Null
+  }
+
+  [System.Windows.Controls.Grid]::SetColumn($textStack, 0)
+  $grid.Children.Add($textStack) | Out-Null
+
+  if ($null -ne $Control) {
+    $Control.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+    $Control.Margin = [System.Windows.Thickness]::new(18, 0, 0, 0)
+    [System.Windows.Controls.Grid]::SetColumn($Control, 1)
+    $grid.Children.Add($Control) | Out-Null
+  }
+
+  $row.Child = $grid
+  return $row
+}
+
+function New-PetSettingsPage {
+  param([string]$Title)
+  $page = New-Object System.Windows.Controls.StackPanel
+  $heading = New-Object System.Windows.Controls.TextBlock
+  $heading.Text = $Title
+  $heading.FontFamily = $script:PetFontFamily
+  $heading.FontSize = 20
+  $heading.FontWeight = [System.Windows.FontWeights]::SemiBold
+  $heading.Foreground = $script:PetPrimaryBrush
+  $heading.Margin = [System.Windows.Thickness]::new(0, 0, 0, 14)
+  $page.Children.Add($heading) | Out-Null
+  return $page
+}
+
+function Add-PetSettingsGroup {
+  param([System.Windows.Controls.StackPanel]$Page, [string]$Label)
+  $groupLabel = New-Object System.Windows.Controls.TextBlock
+  $groupLabel.Text = $Label
+  $groupLabel.FontFamily = $script:PetFontFamily
+  $groupLabel.FontSize = 12.5
+  $groupLabel.Foreground = $script:PetSettingsTextSecondaryBrush
+  $groupLabel.Margin = [System.Windows.Thickness]::new(2, 9, 0, 8)
+  $Page.Children.Add($groupLabel) | Out-Null
+
+  $card = New-Object System.Windows.Controls.Border
+  $card.CornerRadius = [System.Windows.CornerRadius]::new(14)
+  $card.Background = $script:PetSettingsCardBrush
+  $card.BorderBrush = $script:PetSettingsCardBorderBrush
+  $card.BorderThickness = [System.Windows.Thickness]::new(1)
+  $card.ClipToBounds = $true
+  $rows = New-Object System.Windows.Controls.StackPanel
+  $card.Child = $rows
+  $Page.Children.Add($card) | Out-Null
+  return $rows
+}
+
+function Add-PetSettingsNote {
+  param([System.Windows.Controls.StackPanel]$Page, [string]$Text)
+  $note = New-Object System.Windows.Controls.TextBlock
+  $note.Text = $Text
+  $note.FontFamily = $script:PetFontFamily
+  $note.FontSize = 11.5
+  $note.Foreground = $script:PetSettingsMutedBrush
+  $note.TextWrapping = [System.Windows.TextWrapping]::Wrap
+  $note.LineHeight = 17
+  $note.Margin = [System.Windows.Thickness]::new(2, 12, 2, 0)
+  $Page.Children.Add($note) | Out-Null
+}
+
+function New-PetSettingsNavItem {
+  param([int]$Index, [string]$Label, [string]$IconData)
+  $item = New-Object System.Windows.Controls.Border
+  $item.Height = 38
+  $item.CornerRadius = [System.Windows.CornerRadius]::new(8)
+  $item.Padding = [System.Windows.Thickness]::new(10, 0, 10, 0)
+  $item.Margin = [System.Windows.Thickness]::new(0, 2, 0, 2)
+  $item.Background = [System.Windows.Media.Brushes]::Transparent
+  $item.Cursor = [System.Windows.Input.Cursors]::Hand
+  $item.Tag = $Index
+
+  $grid = New-Object System.Windows.Controls.Grid
+  $iconCol = New-Object System.Windows.Controls.ColumnDefinition
+  $iconCol.Width = [System.Windows.GridLength]::new(24)
+  $textCol = New-Object System.Windows.Controls.ColumnDefinition
+  $textCol.Width = [System.Windows.GridLength]::new(1, [System.Windows.GridUnitType]::Star)
+  $grid.ColumnDefinitions.Add($iconCol)
+  $grid.ColumnDefinitions.Add($textCol)
+
+  $icon = New-Object System.Windows.Shapes.Path
+  $icon.Data = [System.Windows.Media.Geometry]::Parse($IconData)
+  $icon.Stroke = $script:PetMenuIconBrush
+  $icon.StrokeThickness = 1.4
+  $icon.StrokeStartLineCap = [System.Windows.Media.PenLineCap]::Round
+  $icon.StrokeEndLineCap = [System.Windows.Media.PenLineCap]::Round
+  $icon.StrokeLineJoin = [System.Windows.Media.PenLineJoin]::Round
+  $icon.Width = 16
+  $icon.Height = 16
+  $icon.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Left
+  $icon.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+  $icon.IsHitTestVisible = $false
+  [System.Windows.Controls.Grid]::SetColumn($icon, 0)
+  $grid.Children.Add($icon) | Out-Null
+
+  $text = New-Object System.Windows.Controls.TextBlock
+  $text.Text = $Label
+  $text.FontFamily = $script:PetFontFamily
+  $text.FontSize = 14
+  $text.Foreground = $script:PetPrimaryBrush
+  $text.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+  $text.IsHitTestVisible = $false
+  [System.Windows.Controls.Grid]::SetColumn($text, 1)
+  $grid.Children.Add($text) | Out-Null
+
+  $item.Child = $grid
+  $item.Add_MouseEnter({
+    param($sender, $eventArgs)
+    if ($null -ne $sender -and ([int]$sender.Tag -ne [int]$script:PetSettingsCurrentPage)) {
+      $sender.Background = $script:PetSettingsNavHoverBrush
+    }
+  })
+  $item.Add_MouseLeave({
+    param($sender, $eventArgs)
+    if ($null -ne $sender -and ([int]$sender.Tag -ne [int]$script:PetSettingsCurrentPage)) {
+      $sender.Background = [System.Windows.Media.Brushes]::Transparent
+    }
+  })
+  $item.Add_MouseLeftButtonUp({
+    param($sender, $eventArgs)
+    if ($null -ne $sender) { Show-PetSettingsPage -Index ([int]$sender.Tag) }
+    $eventArgs.Handled = $true
+  })
+  return $item
+}
+
+function Show-PetSettingsPage {
+  param([int]$Index)
+  if ($Index -lt 0 -or $Index -ge $script:PetSettingsPages.Count) { return }
+  $script:PetSettingsCurrentPage = $Index
+  for ($i = 0; $i -lt $script:PetSettingsNavItems.Count; $i++) {
+    $nav = $script:PetSettingsNavItems[$i]
+    if ($i -eq $Index) {
+      $nav.Background = $script:PetSettingsNavSelectedBrush
+    } else {
+      $nav.Background = [System.Windows.Media.Brushes]::Transparent
+    }
+  }
+  for ($i = 0; $i -lt $script:PetSettingsPages.Count; $i++) {
+    $page = $script:PetSettingsPages[$i]
+    if ($i -eq $Index) {
+      $page.Visibility = [System.Windows.Visibility]::Visible
+    } else {
+      $page.Visibility = [System.Windows.Visibility]::Collapsed
+    }
+  }
+}
+
+function Close-PetSettingsWindow {
+  $settings = $script:PetSettingsWindow
+  $script:PetSettingsWindow = $null
+  if ($null -ne $settings) {
+    try { $settings.Close() } catch { }
+  }
+}
+
+function Show-PetSettingsWindow {
+  if ($null -ne $script:PetSettingsWindow) {
+    try { $script:PetSettingsWindow.Activate() } catch { }
+    return
+  }
+
+  $settingsWindow = New-Object System.Windows.Window
+  $settingsWindow.Title = 'Whale Pet Settings'
+  $settingsWindow.WindowStyle = [System.Windows.WindowStyle]::None
+  $settingsWindow.AllowsTransparency = $true
+  $settingsWindow.Background = $script:PetSettingsOverlayBrush
+  $settingsWindow.Topmost = $true
+  $settingsWindow.ShowInTaskbar = $false
+  $settingsWindow.ResizeMode = [System.Windows.ResizeMode]::NoResize
+  $settingsWindow.WindowStartupLocation = [System.Windows.WindowStartupLocation]::Manual
+  $settingsWindow.Left = [double]$workArea.Left
+  $settingsWindow.Top = [double]$workArea.Top
+  $settingsWindow.Width = [double]$workArea.Width
+  $settingsWindow.Height = [double]$workArea.Height
+  $settingsWindow.UseLayoutRounding = $true
+  $script:PetSettingsWindow = $settingsWindow
+
+  $panel = New-Object System.Windows.Controls.Border
+  $panel.Width = 820
+  $panel.Height = 580
+  $panel.CornerRadius = [System.Windows.CornerRadius]::new(24)
+  $panel.Background = $script:PetSettingsPanelBrush
+  $panel.BorderBrush = $script:PetSettingsCardBorderBrush
+  $panel.BorderThickness = [System.Windows.Thickness]::new(1)
+  $panel.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Center
+  $panel.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+  $panelShadow = New-Object System.Windows.Media.Effects.DropShadowEffect
+  $panelShadow.BlurRadius = 36
+  $panelShadow.ShadowDepth = 12
+  $panelShadow.Direction = 270
+  $panelShadow.Opacity = 0.55
+  $panelShadow.Color = [System.Windows.Media.Color]::FromRgb(0, 0, 0)
+  $panel.Effect = $panelShadow
+
+  $panelGrid = New-Object System.Windows.Controls.Grid
+  $headerRow = New-Object System.Windows.Controls.RowDefinition
+  $headerRow.Height = [System.Windows.GridLength]::new(64)
+  $bodyRow = New-Object System.Windows.Controls.RowDefinition
+  $panelGrid.RowDefinitions.Add($headerRow)
+  $panelGrid.RowDefinitions.Add($bodyRow)
+  $panel.Child = $panelGrid
+
+  $header = New-Object System.Windows.Controls.Grid
+  $headerTitle = New-Object System.Windows.Controls.TextBlock
+  $headerTitle.Text = '设置'
+  $headerTitle.FontFamily = $script:PetFontFamily
+  $headerTitle.FontSize = 18
+  $headerTitle.FontWeight = [System.Windows.FontWeights]::SemiBold
+  $headerTitle.Foreground = $script:PetPrimaryBrush
+  $headerTitle.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+  $headerTitle.Margin = [System.Windows.Thickness]::new(28, 2, 0, 0)
+  $header.Children.Add($headerTitle) | Out-Null
+
+  $closeButton = New-Object System.Windows.Controls.Border
+  $closeButton.Width = 32
+  $closeButton.Height = 30
+  $closeButton.CornerRadius = [System.Windows.CornerRadius]::new(8)
+  $closeButton.Background = [System.Windows.Media.Brushes]::Transparent
+  $closeButton.Cursor = [System.Windows.Input.Cursors]::Hand
+  $closeButton.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Right
+  $closeButton.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+  $closeButton.Margin = [System.Windows.Thickness]::new(0, 0, 20, 0)
+  $closeGlyph = New-Object System.Windows.Controls.TextBlock
+  $closeGlyph.Text = '✕'
+  $closeGlyph.FontFamily = $script:PetFontFamily
+  $closeGlyph.FontSize = 13
+  $closeGlyph.Foreground = $script:PetSettingsTextSecondaryBrush
+  $closeGlyph.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Center
+  $closeGlyph.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+  $closeGlyph.IsHitTestVisible = $false
+  $closeButton.Child = $closeGlyph
+  $closeButton.Add_MouseEnter({ param($s, $e) if ($null -ne $s) { $s.Background = $script:PetSettingsNavHoverBrush } })
+  $closeButton.Add_MouseLeave({ param($s, $e) if ($null -ne $s) { $s.Background = [System.Windows.Media.Brushes]::Transparent } })
+  $closeButton.Add_MouseLeftButtonUp({ param($s, $e) Close-PetSettingsWindow; if ($null -ne $e) { $e.Handled = $true } })
+  $header.Children.Add($closeButton) | Out-Null
+
+  [System.Windows.Controls.Grid]::SetRow($header, 0)
+  $panelGrid.Children.Add($header) | Out-Null
+
+  $body = New-Object System.Windows.Controls.Grid
+  $body.Margin = [System.Windows.Thickness]::new(24, 0, 28, 24)
+  $navColumn = New-Object System.Windows.Controls.ColumnDefinition
+  $navColumn.Width = [System.Windows.GridLength]::new(188)
+  $contentColumn = New-Object System.Windows.Controls.ColumnDefinition
+  $contentColumn.Width = [System.Windows.GridLength]::new(1, [System.Windows.GridUnitType]::Star)
+  $body.ColumnDefinitions.Add($navColumn)
+  $body.ColumnDefinitions.Add($contentColumn)
+
+  $navStack = New-Object System.Windows.Controls.StackPanel
+  $contentHost = New-Object System.Windows.Controls.StackPanel
+  $contentHost.Margin = [System.Windows.Thickness]::new(26, 0, 0, 0)
+  [System.Windows.Controls.Grid]::SetColumn($navStack, 0)
+  [System.Windows.Controls.Grid]::SetColumn($contentHost, 1)
+  $body.Children.Add($navStack) | Out-Null
+  $body.Children.Add($contentHost) | Out-Null
+  [System.Windows.Controls.Grid]::SetRow($body, 1)
+  $panelGrid.Children.Add($body) | Out-Null
+
+  $script:PetSettingsNavItems = @()
+  $script:PetSettingsPages = @()
+  $navDefinitions = @(
+    @{ Label = '通用'; Icon = 'M 2,5 H 14 M 2,11 H 14 M 5.5,3 V 7 M 10.5,9 V 13' },
+    @{ Label = '外观'; Icon = 'M 8,1.8 L 9.8,6.2 L 14.2,8 L 9.8,9.8 L 8,14.2 L 6.2,9.8 L 1.8,8 L 6.2,6.2 Z' },
+    @{ Label = '互动'; Icon = 'M 3,4 L 13,4 L 13,11 L 7.5,11 L 4.5,13 L 4.5,11 L 3,11 Z' },
+    @{ Label = 'DSH 联动'; Icon = 'M 9,1.5 L 3.5,9 H 8 L 7,14.5 L 12.5,7 H 8 Z' },
+    @{ Label = '关于与署名'; Icon = 'M 8,2 A 6,6 0 1 0 8,14 A 6,6 0 1 0 8,2 M 8,7.2 L 8,11 M 8,4.6 L 8,4.9' }
+  )
+  for ($i = 0; $i -lt $navDefinitions.Count; $i++) {
+    $def = $navDefinitions[$i]
+    $navItem = New-PetSettingsNavItem -Index $i -Label $def.Label -IconData $def.Icon
+    $navStack.Children.Add($navItem) | Out-Null
+    $script:PetSettingsNavItems += $navItem
+  }
+
+  # ----- General -----
+  $pageGeneral = New-PetSettingsPage -Title '通用'
+  $rows = Add-PetSettingsGroup -Page $pageGeneral -Label '桌宠设置'
+
+  $idleToggle = New-PetToggleControl
+  $script:PetSettingsIdleTrack = $idleToggle.Track
+  $script:PetSettingsIdleKnob = $idleToggle.Knob
+  $idleToggle.Track.Add_MouseLeftButtonUp({
+    param($sender, $eventArgs)
+    $script:PetIdleEnabled = -not $script:PetIdleEnabled
+    Save-PetState
+    Update-PetSettingsControls
+    if ($null -ne $eventArgs) { $eventArgs.Handled = $true }
+  })
+  $rows.Children.Add((New-PetSettingsRow -Title '待机微动效' -Description '呼吸起伏和轻微摇摆；关闭后桌宠保持静止，单击仍会回应。' -Control $idleToggle.Track -Last $false)) | Out-Null
+
+  $lockToggle = New-PetToggleControl
+  $script:PetSettingsLockTrack = $lockToggle.Track
+  $script:PetSettingsLockKnob = $lockToggle.Knob
+  $lockToggle.Track.Add_MouseLeftButtonUp({
+    param($sender, $eventArgs)
+    $script:PetLocked = -not $script:PetLocked
+    Hide-PetSpeech
+    Save-PetState
+    Update-PetSettingsControls
+    if ($null -ne $eventArgs) { $eventArgs.Handled = $true }
+  })
+  $rows.Children.Add((New-PetSettingsRow -Title '锁定位置' -Description '锁定后拖动不会移动桌宠，但仍可单击和打开右键菜单。' -Control $lockToggle.Track -Last $false)) | Out-Null
+
+  $resetButton = New-PetPillButton -Text '回到右下角'
+  $resetButton.Add_MouseLeftButtonUp({
+    param($sender, $eventArgs)
+    Hide-PetSpeech
+    Reset-PetWindowPosition
+    Save-PetState
+    if ($null -ne $eventArgs) { $eventArgs.Handled = $true }
+  })
+  $rows.Children.Add((New-PetSettingsRow -Title '回到右下角' -Description '把桌宠移回主显示器工作区的右下角。' -Control $resetButton -Last $true)) | Out-Null
+  $contentHost.Children.Add($pageGeneral) | Out-Null
+  $script:PetSettingsPages += $pageGeneral
+
+  # ----- Appearance (future options) -----
+  $pageAppearance = New-PetSettingsPage -Title '外观'
+  $rows = Add-PetSettingsGroup -Page $pageAppearance -Label '即将推出'
+  $rows.Children.Add((New-PetSettingsRow -Title '尺寸档位' -Description '小 / 中 / 大三档，或 Ctrl+滚轮缩放；位置和边界同步更新。' -Control (New-PetBadge) -Last $false)) | Out-Null
+  $rows.Children.Add((New-PetSettingsRow -Title '三视图切换' -Description '用正面、侧面、背面图做双击换向和拖动转身。' -Control (New-PetBadge) -Last $false)) | Out-Null
+  $rows.Children.Add((New-PetSettingsRow -Title '自动散步' -Description '空闲时在屏幕范围内随机走动，可随时关闭。' -Control (New-PetBadge) -Last $true)) | Out-Null
+  $contentHost.Children.Add($pageAppearance) | Out-Null
+  $script:PetSettingsPages += $pageAppearance
+
+  # ----- Interaction (future options) -----
+  $pageInteraction = New-PetSettingsPage -Title '互动'
+  $rows = Add-PetSettingsGroup -Page $pageInteraction -Label '即将推出'
+  $rows.Children.Add((New-PetSettingsRow -Title '本地台词扩充' -Description '按时段问候、连点反应和更多大肥鱼台词。' -Control (New-PetBadge) -Last $false)) | Out-Null
+  $rows.Children.Add((New-PetSettingsRow -Title '番茄钟与提醒' -Description '整点、喝水、专注计时，用气泡和 Q 弹提醒。' -Control (New-PetBadge) -Last $false)) | Out-Null
+  $rows.Children.Add((New-PetSettingsRow -Title '勿扰 / 安静时段' -Description '设定时间段内减少主动打扰。' -Control (New-PetBadge) -Last $true)) | Out-Null
+  $contentHost.Children.Add($pageInteraction) | Out-Null
+  $script:PetSettingsPages += $pageInteraction
+
+  # ----- DSH integration (future options) -----
+  $pageDsh = New-PetSettingsPage -Title 'DSH 联动'
+  $rows = Add-PetSettingsGroup -Page $pageDsh -Label '即将推出'
+  $rows.Children.Add((New-PetSettingsRow -Title '工作状态气泡' -Description '思考、调用工具、完成、出错时在桌宠头顶显示状态。' -Control (New-PetBadge) -Last $false)) | Out-Null
+  $rows.Children.Add((New-PetSettingsRow -Title '任务完成提醒' -Description '任务完成或等待确认时提醒，并可回到对应会话。' -Control (New-PetBadge) -Last $false)) | Out-Null
+  $rows.Children.Add((New-PetSettingsRow -Title '多会话状态' -Description '跟随当前活跃会话，会话之间互不串扰。' -Control (New-PetBadge) -Last $true)) | Out-Null
+  $contentHost.Children.Add($pageDsh) | Out-Null
+  $script:PetSettingsPages += $pageDsh
+
+  # ----- About and attribution -----
+  $pageAbout = New-PetSettingsPage -Title '关于与署名'
+  $rows = Add-PetSettingsGroup -Page $pageAbout -Label '大肥鱼桌宠 · whale-pet 0.3.0'
+  $rows.Children.Add((New-PetSettingsRow -Title '角色原作' -Description '「溟月」/ 鲸鱼娘' -Control (New-PetValueText '上善无形') -Last $false)) | Out-Null
+  $rows.Children.Add((New-PetSettingsRow -Title 'DeepSeek 女仆鲸鱼娘二次设计' -Description '社区二创形象' -Control (New-PetValueText 'ZipZipPipe') -Last $false)) | Out-Null
+  $rows.Children.Add((New-PetSettingsRow -Title '三视图素材来源' -Description 'https://github.com/1190fasheqi/dafeiyu-pet' -Control (New-PetValueText '1190fasheqi') -Last $false)) | Out-Null
+  $rows.Children.Add((New-PetSettingsRow -Title '形象许可' -Description '署名 · 非商业 · 相同方式共享' -Control (New-PetValueText 'CC BY-NC-SA 4.0') -Last $false)) | Out-Null
+  $rows.Children.Add((New-PetSettingsRow -Title '声明' -Description '非官方同人作品，与 DeepSeek 无关联；不商用、不牟利。' -Last $true)) | Out-Null
+  Add-PetSettingsNote -Page $pageAbout -Text '完整来源、作者与许可原文见插件目录 assets/character/ATTRIBUTION.md 与 LICENSE-dafeiyu-pet.txt。'
+  $contentHost.Children.Add($pageAbout) | Out-Null
+  $script:PetSettingsPages += $pageAbout
+
+  $settingsWindow.Content = $panel
+  $settingsWindow.Add_PreviewKeyDown({
+    param($sender, $eventArgs)
+    if ($eventArgs.Key -eq [System.Windows.Input.Key]::Escape) {
+      Close-PetSettingsWindow
+      $eventArgs.Handled = $true
+    }
+  })
+  $settingsWindow.Add_Closed({
+    $script:PetSettingsWindow = $null
+    $script:PetSettingsIdleTrack = $null
+    $script:PetSettingsIdleKnob = $null
+    $script:PetSettingsLockTrack = $null
+    $script:PetSettingsLockKnob = $null
+    $script:PetSettingsNavItems = @()
+    $script:PetSettingsPages = @()
+    $script:PetSettingsCurrentPage = -1
+  })
+
+  Show-PetSettingsPage -Index 0
+  Update-PetSettingsControls
+  $settingsWindow.Show()
+  $null = $settingsWindow.Activate()
+  $null = $settingsWindow.Focus()
+}
+
+function Sync-ExternalPetState {
+  if ([string]::IsNullOrWhiteSpace($script:PetStatePath)) { return }
+  try {
+    if (-not (Test-Path -LiteralPath $script:PetStatePath)) { return }
+    $raw = [System.IO.File]::ReadAllText($script:PetStatePath, [System.Text.Encoding]::UTF8)
+    if ([string]::IsNullOrWhiteSpace($raw)) { return }
+    if ($raw -eq $script:PetLastStateText) { return }
+    $state = $raw | ConvertFrom-Json
+    if ($null -eq $state) { return }
+    $names = $state.PSObject.Properties.Name
+    $script:PetLastStateText = $raw
+    if ($names -contains 'locked') { $script:PetLocked = [bool]$state.locked }
+    if ($names -contains 'idleEnabled') { $script:PetIdleEnabled = [bool]$state.idleEnabled }
+    Update-PetSettingsControls
+    if ($names -contains 'resetRequest') {
+      $request = 0.0
+      try { $request = [double]$state.resetRequest } catch { $request = 0.0 }
+      if ($request -gt 0 -and $request -ne $script:PetLastResetRequest) {
+        $script:PetLastResetRequest = $request
+        Hide-PetSpeech
+        Reset-PetWindowPosition
+        Save-PetState
+      }
+    }
+  } catch { }
+}
+
+$script:PetStateSyncTimer = New-Object System.Windows.Threading.DispatcherTimer
+$script:PetStateSyncTimer.Interval = [TimeSpan]::FromMilliseconds(400)
+$script:PetStateSyncTimer.Add_Tick({ Sync-ExternalPetState })

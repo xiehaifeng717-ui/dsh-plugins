@@ -1,14 +1,15 @@
 /**
- * Host half of whale-pet 0.1.0.
+ * Host half of whale-pet 0.3.0.
  *
- * Starts one small Windows presentation window for the display-only preview.
- * It renders the character illustration, stays always-on-top, and lets the
- * user drag the window. All cleanup lives in the effect that owns the child.
+ * Starts the Windows desktop-pet helper and exposes a small same-origin
+ * settings API so the DSH-native settings section can share state with it.
+ * The helper still owns the window geometry; both sides only exchange the
+ * tiny window-state JSON file.
  */
 import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const POWERSHELL = join(
@@ -17,10 +18,82 @@ const POWERSHELL = join(
 )
 const WINDOW_SCRIPT = fileURLToPath(new URL('./runtime/whale-pet-window.ps1', import.meta.url))
 const FRONT_IMAGE = fileURLToPath(new URL('./assets/character/sprites/正面.png', import.meta.url))
-const STATE_PATH = join(
-  process.env.DSH_HOME ?? join(homedir(), '.dsh'),
-  'whale-pet', 'window-state.json',
-)
+const DATA_DIR = join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'whale-pet')
+const STATE_PATH = join(DATA_DIR, 'window-state.json')
+const ROUTE_PREFIX = '/whale-pet'
+const SETTINGS_ROUTE = '/settings'
+const STATE_VERSION = 2
+
+function readRawState() {
+  try {
+    const value = JSON.parse(readFileSync(STATE_PATH, 'utf8'))
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) return {}
+    return value
+  } catch {
+    return {}
+  }
+}
+
+function normalizedState(raw = readRawState()) {
+  const out = {
+    version: STATE_VERSION,
+    locked: raw.locked === true,
+    idleEnabled: raw.idleEnabled !== false,
+  }
+  if (Number.isFinite(raw.left)) out.left = raw.left
+  if (Number.isFinite(raw.top)) out.top = raw.top
+  return out
+}
+
+function writeRawState(raw) {
+  mkdirSync(dirname(STATE_PATH), { recursive: true })
+  const text = JSON.stringify(raw)
+  const tmp = `${STATE_PATH}.${process.pid}.tmp`
+  writeFileSync(tmp, text, 'utf8')
+  try {
+    renameSync(tmp, STATE_PATH)
+  } catch {
+    // Windows can transiently refuse a rename while the helper reads the
+    // file. The payload is tiny; a direct write is an acceptable fallback.
+    writeFileSync(STATE_PATH, text, 'utf8')
+    try { unlinkSync(tmp) } catch { /* already gone */ }
+  }
+}
+
+function sendJson(res, status, payload) {
+  res.statusCode = status
+  res.setHeader('content-type', 'application/json; charset=utf-8')
+  res.setHeader('cache-control', 'no-store')
+  res.end(JSON.stringify(payload))
+}
+
+async function readJsonBody(req) {
+  const chunks = []
+  let size = 0
+  for await (const chunk of req) {
+    size += chunk.length
+    if (size > 16384) {
+      const error = new Error('request body is too large')
+      error.statusCode = 413
+      throw error
+    }
+    chunks.push(chunk)
+  }
+  if (size === 0) return {}
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  } catch {
+    const error = new Error('invalid JSON body')
+    error.statusCode = 400
+    throw error
+  }
+}
+
+function badRequest(message) {
+  const error = new Error(message)
+  error.statusCode = 400
+  return error
+}
 
 export function apply(ctx) {
   // The desktop window helper is a Windows PowerShell/WPF script.
@@ -53,4 +126,70 @@ export function apply(ctx) {
       }
     }
   }, 'whale-pet: desktop window')
+
+  ctx.inject(['webServer'], (scope) => {
+    scope.effect(() => scope.webServer.register({
+      kind: 'prefix',
+      path: ROUTE_PREFIX,
+      handler: async (req, res) => {
+        const url = new URL(String(req.url ?? '/'), 'http://localhost')
+        const route = url.pathname.slice(ROUTE_PREFIX.length) || '/'
+        try {
+          if (route !== SETTINGS_ROUTE) {
+            sendJson(res, 404, { error: 'not-found' })
+            return
+          }
+          if (req.method === 'GET') {
+            sendJson(res, 200, normalizedState())
+            return
+          }
+          if (req.method !== 'POST') {
+            res.statusCode = 405
+            res.setHeader('allow', 'GET, POST')
+            res.end()
+            return
+          }
+
+          const body = await readJsonBody(req)
+          if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+            throw badRequest('body must be a JSON object')
+          }
+          for (const key of Object.keys(body)) {
+            if (key !== 'locked' && key !== 'idleEnabled' && key !== 'resetPosition') {
+              throw badRequest(`unknown field: ${key}`)
+            }
+          }
+          if ('locked' in body && typeof body.locked !== 'boolean') {
+            throw badRequest('locked must be a boolean')
+          }
+          if ('idleEnabled' in body && typeof body.idleEnabled !== 'boolean') {
+            throw badRequest('idleEnabled must be a boolean')
+          }
+          if ('resetPosition' in body && body.resetPosition !== true) {
+            throw badRequest('resetPosition must be true when supplied')
+          }
+          if (!('locked' in body) && !('idleEnabled' in body) && !('resetPosition' in body)) {
+            throw badRequest('no supported setting supplied')
+          }
+
+          const raw = readRawState()
+          if ('locked' in body) raw.locked = body.locked
+          if ('idleEnabled' in body) raw.idleEnabled = body.idleEnabled
+          if (body.resetPosition === true) {
+            const previous = Number.isFinite(raw.resetRequest) ? raw.resetRequest : 0
+            raw.resetRequest = Math.max(Date.now(), previous + 1)
+          }
+          raw.version = STATE_VERSION
+          writeRawState(raw)
+          sendJson(res, 200, normalizedState(raw))
+        } catch (error) {
+          const status = Number.isInteger(error?.statusCode) ? error.statusCode : 500
+          sendJson(res, status, {
+            error: status === 400 ? 'bad-request' : 'settings-failed',
+            message: error instanceof Error ? error.message : String(error),
+          })
+        }
+      },
+    }), 'whale-pet: settings API')
+  })
 }

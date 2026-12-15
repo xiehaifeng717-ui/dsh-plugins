@@ -1,9 +1,9 @@
 {
   "name": "@xiehaifeng717-ui/whale-pet",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
-  "description": "A small always-on-top whale-girl desktop pet for Windows with idle motion, click reactions, local speech bubbles, a DSH-style context menu, drag bounds, and remembered position.",
+  "description": "A small always-on-top whale-girl desktop pet for Windows, with a DSH-style settings window and a native DSH settings section for its current and upcoming options.",
   "license": "MIT",
   "repository": {
     "type": "git",
