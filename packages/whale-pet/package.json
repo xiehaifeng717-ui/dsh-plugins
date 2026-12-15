@@ -1,0 +1,37 @@
+{
+  "name": "@xiehaifeng717-ui/whale-pet",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "A small always-on-top whale-girl desktop pet for Windows with idle motion, click reactions, local speech bubbles, a DSH-style context menu, drag bounds, and remembered position.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/xiehaifeng717-ui/dsh-plugins.git",
+    "directory": "packages/whale-pet"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "README.md",
+    "runtime/*.ps1",
+    "locale/*.json",
+    "icon.svg",
+    "assets/character/**"
+  ],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": []
+    }
+  }
+}

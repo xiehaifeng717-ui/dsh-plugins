@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Whale pet">
+  <defs>
+    <linearGradient id="bg" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#5BB5FF"/>
+      <stop offset="1" stop-color="#2563D9"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#bg)"/>
+  <path d="M11 35c0-8 7.5-14 18-14 9 0 15.5 4.2 19.5 9.4l4.2-5.8c.9-1.2 2.5-.5 2.5.9l-.3 8.1 3.3 2.5c1 .8.5 2.4-.8 2.4l-5.4-.5C48.2 44.6 41 49 31.5 49 19 49 11 43.5 11 35Z" fill="#fff"/>
+  <circle cx="24" cy="31.5" r="2.5" fill="#2563D9"/>
+  <path d="M20 41.5c3.5 2.2 8.2 2.2 11.7 0" fill="none" stroke="#2563D9" stroke-width="2" stroke-linecap="round"/>
+  <path d="M31.5 17.2c1.6-2.6 4-4.2 7-4.6" fill="none" stroke="#DDF2FF" stroke-width="2.2" stroke-linecap="round"/>
+</svg>
