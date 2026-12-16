@@ -1,5 +1,5 @@
 /**
- * Host half of whale-pet 0.5.1.
+ * Host half of whale-pet 0.5.2.
  *
  * Starts the Windows desktop-pet helper and exposes a small same-origin
  * settings API so the DSH-native settings section can share state with it.

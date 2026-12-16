@@ -183,10 +183,11 @@ function New-PetPillButton {
   $label.Foreground = $script:PetPrimaryBrush
   $label.IsHitTestVisible = $false
   $button.Child = $label
-  $normal = $script:PetSettingsButtonBrush
-  $hover = $script:PetSettingsButtonHoverBrush
-  $button.Add_MouseEnter({ param($s, $e) if ($null -ne $s) { $s.Background = $hover } })
-  $button.Add_MouseLeave({ param($s, $e) if ($null -ne $s) { $s.Background = $normal } })
+  # Resolve brushes from script scope at event time. The old local-variable
+  # handlers lost $normal/$hover after this function returned, so leaving a
+  # hovered button could never restore its original background.
+  $button.Add_MouseEnter({ param($s, $e) if ($null -ne $s) { $s.Background = $script:PetSettingsButtonHoverBrush } })
+  $button.Add_MouseLeave({ param($s, $e) if ($null -ne $s) { $s.Background = $script:PetSettingsButtonBrush } })
   return $button
 }
 
@@ -693,7 +694,7 @@ function Show-PetSettingsWindow {
 
   # ----- About and attribution -----
   $pageAbout = New-PetSettingsPage -Title '关于与署名'
-  $rows = Add-PetSettingsGroup -Page $pageAbout -Label '大肥鱼桌宠 · whale-pet 0.5.1'
+  $rows = Add-PetSettingsGroup -Page $pageAbout -Label '大肥鱼桌宠 · whale-pet 0.5.2'
   $rows.Children.Add((New-PetSettingsRow -Title '角色原作' -Description '「溟月」/ 鲸鱼娘' -Control (New-PetLinkValue -Value '上善无形' -LinkText 'B 站主页' -Url 'https://space.bilibili.com/4456176') -Last $false)) | Out-Null
   $rows.Children.Add((New-PetSettingsRow -Title 'DeepSeek 女仆鲸鱼娘二次设计' -Description '社区二创形象' -Control (New-PetLinkValue -Value 'ZipZipPipe' -LinkText 'B 站主页' -Url 'https://space.bilibili.com/4168597') -Last $false)) | Out-Null
   $rows.Children.Add((New-PetSettingsRow -Title '三视图素材来源' -Description '1190fasheqi/dafeiyu-pet · MIT' -Control (New-PetLinkValue -Value '1190fasheqi' -LinkText 'GitHub' -Url 'https://github.com/1190fasheqi/dafeiyu-pet') -Last $false)) | Out-Null
