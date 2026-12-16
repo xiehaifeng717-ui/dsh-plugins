@@ -12,7 +12,7 @@
 | [usage-billing](packages/usage-billing) | 2.1.2 | 输入框 Token 用量弹窗的峰谷计价（RMB / USD），以及侧栏每个会话的花费徽标 | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/usage-billing` |
 | [dsh-calendar](packages/dsh-calendar) | 1.6.10 | 日历 + 滚动 365 天 Token 活动热力图（含账户级 Platform 用量） | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/dsh-calendar` |
 | [disk-cleaner](packages/disk-cleaner) | 0.1.3 | 右侧栏磁盘清理：只读扫描大文件，授权 + 二次确认后移动或永久删除；透明面板、无 agent 工具 | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/disk-cleaner` |
-| [whale-pet](packages/whale-pet) | 0.3.0 | Windows 桌面大肥鱼（鲸鱼娘）桌宠：始终置顶、可拖动且限制在屏幕内、待机微动效、本地台词气泡、DSH 风格右键菜单、位置记忆；带居中设置面板与 DSH 设置左侧「大肥鱼桌宠」专属入口 | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/whale-pet` |
+| [whale-pet](packages/whale-pet) | 0.4.0 | Windows 桌面大肥鱼（鲸鱼娘）桌宠：置顶/边界拖动、待机微动效、三视图拖动转身与双击切换、三档缩放、分场景本地台词与主动碎碎念、系统托盘、位置记忆、DSH 风格设置面板与 DSH 设置入口、完整署名与复制署名 | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/whale-pet` |
 
 ## 安装
 

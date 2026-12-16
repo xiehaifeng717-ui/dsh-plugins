@@ -1,5 +1,5 @@
 /**
- * Host half of whale-pet 0.3.0.
+ * Host half of whale-pet 0.4.0.
  *
  * Starts the Windows desktop-pet helper and exposes a small same-origin
  * settings API so the DSH-native settings section can share state with it.
@@ -22,7 +22,8 @@ const DATA_DIR = join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'whale-pe
 const STATE_PATH = join(DATA_DIR, 'window-state.json')
 const ROUTE_PREFIX = '/whale-pet'
 const SETTINGS_ROUTE = '/settings'
-const STATE_VERSION = 2
+const STATE_VERSION = 3
+const SCALE_VALUES = [0.75, 1, 1.4]
 
 function readRawState() {
   try {
@@ -39,6 +40,10 @@ function normalizedState(raw = readRawState()) {
     version: STATE_VERSION,
     locked: raw.locked === true,
     idleEnabled: raw.idleEnabled !== false,
+    scale: SCALE_VALUES.includes(raw.scale) ? raw.scale : 1,
+    turnOnDrag: raw.turnOnDrag !== false,
+    chatterEnabled: raw.chatterEnabled !== false,
+    trayEnabled: raw.trayEnabled !== false,
   }
   if (Number.isFinite(raw.left)) out.left = raw.left
   if (Number.isFinite(raw.top)) out.top = raw.top
@@ -155,7 +160,7 @@ export function apply(ctx) {
             throw badRequest('body must be a JSON object')
           }
           for (const key of Object.keys(body)) {
-            if (key !== 'locked' && key !== 'idleEnabled' && key !== 'resetPosition') {
+            if (!['locked', 'idleEnabled', 'scale', 'turnOnDrag', 'chatterEnabled', 'trayEnabled', 'resetPosition'].includes(key)) {
               throw badRequest(`unknown field: ${key}`)
             }
           }
@@ -165,16 +170,28 @@ export function apply(ctx) {
           if ('idleEnabled' in body && typeof body.idleEnabled !== 'boolean') {
             throw badRequest('idleEnabled must be a boolean')
           }
+          for (const key of ['turnOnDrag', 'chatterEnabled', 'trayEnabled']) {
+            if (key in body && typeof body[key] !== 'boolean') {
+              throw badRequest(`${key} must be a boolean`)
+            }
+          }
+          if ('scale' in body && (!Number.isFinite(body.scale) || !SCALE_VALUES.includes(body.scale))) {
+            throw badRequest('scale must be one of 0.75, 1, or 1.4')
+          }
           if ('resetPosition' in body && body.resetPosition !== true) {
             throw badRequest('resetPosition must be true when supplied')
           }
-          if (!('locked' in body) && !('idleEnabled' in body) && !('resetPosition' in body)) {
+          if (!['locked', 'idleEnabled', 'scale', 'turnOnDrag', 'chatterEnabled', 'trayEnabled', 'resetPosition'].some(key => key in body)) {
             throw badRequest('no supported setting supplied')
           }
 
           const raw = readRawState()
           if ('locked' in body) raw.locked = body.locked
           if ('idleEnabled' in body) raw.idleEnabled = body.idleEnabled
+          if ('scale' in body) raw.scale = body.scale
+          if ('turnOnDrag' in body) raw.turnOnDrag = body.turnOnDrag
+          if ('chatterEnabled' in body) raw.chatterEnabled = body.chatterEnabled
+          if ('trayEnabled' in body) raw.trayEnabled = body.trayEnabled
           if (body.resetPosition === true) {
             const previous = Number.isFinite(raw.resetRequest) ? raw.resetRequest : 0
             raw.resetRequest = Math.max(Date.now(), previous + 1)

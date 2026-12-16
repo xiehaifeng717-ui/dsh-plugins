@@ -43,6 +43,23 @@ $script:PetMenuWindow = $null
 $script:PetBubbleUntil = 0.0
 $script:PetLastStateText = ''
 $script:PetLastResetRequest = 0.0
+$script:PetScaleFactor = 1.0
+$script:PetTurnOnDrag = $true
+$script:PetChatterEnabled = $true
+$script:PetTrayEnabled = $true
+$script:PetOrientation = 'front'
+$script:PetFacingLeft = $false
+$script:PetPreDragOrientation = 'front'
+$script:PetPreDragFacingLeft = $false
+$script:PetSecondClickPending = $false
+$script:PetSingleClickTimer = $null
+$script:PetClickStreak = 0
+$script:PetIdleChatterAfter = 180.0
+$script:PetNextChatterAt = 180.0
+$script:PetDragStartLeft = 0.0
+$script:PetDragStartTop = 0.0
+$script:PetDragSpoken = $false
+$script:PetActuallyMoved = $false
 
 function New-PetBrush {
   param([byte]$A, [byte]$R, [byte]$G, [byte]$B)
@@ -63,13 +80,26 @@ $script:PetBubbleTextBrush = New-PetBrush 255 246 247 252
 $script:PetBubbleMutedBrush = New-PetBrush 255 184 188 208
 
 . (Join-Path $PSScriptRoot 'whale-pet-settings.ps1')
+. (Join-Path $PSScriptRoot 'whale-pet-tray.ps1')
 
-$bitmap = New-Object System.Windows.Media.Imaging.BitmapImage
-$bitmap.BeginInit()
-$bitmap.CacheOption = [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad
-$bitmap.UriSource = [Uri]::new(([System.IO.Path]::GetFullPath($ImagePath)))
-$bitmap.EndInit()
-$bitmap.Freeze()
+function New-PetCharacterBitmap {
+  param([string]$Path)
+  $bmp = New-Object System.Windows.Media.Imaging.BitmapImage
+  $bmp.BeginInit()
+  $bmp.CacheOption = [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad
+  $bmp.UriSource = [Uri]::new(([System.IO.Path]::GetFullPath($Path)))
+  $bmp.EndInit()
+  $bmp.Freeze()
+  return $bmp
+}
+
+$bitmap = New-PetCharacterBitmap -Path $ImagePath
+$script:PetFrontBitmap = $bitmap
+$spriteDir = Split-Path -Parent ([System.IO.Path]::GetFullPath($ImagePath))
+$sidePath = Join-Path $spriteDir '侧面.png'
+$backPath = Join-Path $spriteDir '背面.png'
+if (Test-Path -LiteralPath $sidePath) { $script:PetSideBitmap = New-PetCharacterBitmap -Path $sidePath } else { $script:PetSideBitmap = $bitmap }
+if (Test-Path -LiteralPath $backPath) { $script:PetBackBitmap = New-PetCharacterBitmap -Path $backPath } else { $script:PetBackBitmap = $bitmap }
 
 # Visible illustration size: half the previous 204 x 272 preview.
 $petImageWidth = 102.0
@@ -79,6 +109,9 @@ $petImageHeight = 136.0
 $petWindowPad = 6.0
 $petWindowWidth = $petImageWidth + ($petWindowPad * 2)
 $petWindowHeight = $petImageHeight + ($petWindowPad * 2)
+$script:PetBaseImageWidth = 102.0
+$script:PetBaseImageHeight = 136.0
+$script:PetBaseWindowPad = 6.0
 $script:PetWidth = $petWindowWidth
 $script:PetHeight = $petWindowHeight
 $script:PetImageWidth = $petImageWidth
@@ -94,14 +127,17 @@ $image.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Center
 $image.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
 $image.RenderTransformOrigin = [System.Windows.Point]::new(0.5, 0.94)
 
+$flipTransform = New-Object System.Windows.Media.ScaleTransform
 $scaleTransform = New-Object System.Windows.Media.ScaleTransform
 $rotateTransform = New-Object System.Windows.Media.RotateTransform
 $translateTransform = New-Object System.Windows.Media.TranslateTransform
 $transformGroup = New-Object System.Windows.Media.TransformGroup
+$transformGroup.Children.Add($flipTransform) | Out-Null
 $transformGroup.Children.Add($scaleTransform) | Out-Null
 $transformGroup.Children.Add($rotateTransform) | Out-Null
 $transformGroup.Children.Add($translateTransform) | Out-Null
 $image.RenderTransform = $transformGroup
+$script:PetFlipTransform = $flipTransform
 $script:PetScaleTransform = $scaleTransform
 $script:PetRotateTransform = $rotateTransform
 $script:PetTranslateTransform = $translateTransform
@@ -169,9 +205,47 @@ function Set-PetWindowPosition {
 
 function Reset-PetWindowPosition {
   # Keep the visible illustration at the same visual margin as the old window.
-  $defaultLeft = [double]$workArea.Right - $petImageWidth - 24 - $petWindowPad
-  $defaultTop = [double]$workArea.Bottom - $petImageHeight - 96 - $petWindowPad
+  $defaultLeft = [double]$workArea.Right - $script:PetImageWidth - 24 - $script:PetWindowPad
+  $defaultTop = [double]$workArea.Bottom - $script:PetImageHeight - 96 - $script:PetWindowPad
   Set-PetWindowPosition -Left $defaultLeft -Top $defaultTop
+}
+
+function Apply-PetScaleGeometry {
+  param([double]$Factor)
+  $script:PetScaleFactor = $Factor
+  $pad = $script:PetBaseWindowPad * $Factor
+  $imageW = $script:PetBaseImageWidth * $Factor
+  $imageH = $script:PetBaseImageHeight * $Factor
+  $script:PetWindowPad = $pad
+  $script:PetImageWidth = $imageW
+  $script:PetImageHeight = $imageH
+  $script:PetWidth = $imageW + ($pad * 2)
+  $script:PetHeight = $imageH + ($pad * 2)
+  if ($null -ne $script:PetWindow) {
+    $script:PetWindow.Width = $script:PetWidth
+    $script:PetWindow.Height = $script:PetHeight
+  }
+  if ($null -ne $script:PetImage) {
+    $script:PetImage.Width = $imageW
+    $script:PetImage.Height = $imageH
+  }
+}
+
+function Set-PetScale {
+  param([double]$Factor, [bool]$SaveState = $true)
+  if (-not ($Factor -eq 0.75 -or $Factor -eq 1 -or $Factor -eq 1.4)) { return }
+  if ([math]::Abs($Factor - $script:PetScaleFactor) -lt 0.0001) { return }
+  $oldLeft = $script:PetWindow.Left
+  $oldTop = $script:PetWindow.Top
+  $oldWidth = $script:PetWidth
+  $oldHeight = $script:PetHeight
+  Apply-PetScaleGeometry -Factor $Factor
+  # Keep the bottom-center anchor fixed, then clamp to screen bounds.
+  $newLeft = $oldLeft + (($oldWidth - $script:PetWidth) / 2.0)
+  $newTop = $oldTop + ($oldHeight - $script:PetHeight)
+  Set-PetWindowPosition -Left $newLeft -Top $newTop
+  if ($SaveState) { Save-PetState }
+  Update-PetSettingsControls
 }
 
 function Load-PetState {
@@ -189,6 +263,15 @@ function Load-PetState {
     }
     if ($names -contains 'locked') { $script:PetLocked = [bool]$state.locked }
     if ($names -contains 'idleEnabled') { $script:PetIdleEnabled = [bool]$state.idleEnabled }
+    if ($names -contains 'scale') {
+      try {
+        $sc = [double]$state.scale
+        if ($sc -eq 0.75 -or $sc -eq 1 -or $sc -eq 1.4) { $script:PetScaleFactor = $sc }
+      } catch { }
+    }
+    if ($names -contains 'turnOnDrag') { $script:PetTurnOnDrag = [bool]$state.turnOnDrag }
+    if ($names -contains 'chatterEnabled') { $script:PetChatterEnabled = [bool]$state.chatterEnabled }
+    if ($names -contains 'trayEnabled') { $script:PetTrayEnabled = [bool]$state.trayEnabled }
     if (($names -contains 'left') -and ($names -contains 'top')) {
       try {
         $l = [double]$state.left
@@ -210,11 +293,15 @@ function Save-PetState {
       New-Item -ItemType Directory -Path $dir -Force | Out-Null
     }
     $payload = [ordered]@{
-      version = 2
+      version = 3
       left = [math]::Round($script:PetWindow.Left, 2)
       top = [math]::Round($script:PetWindow.Top, 2)
       locked = [bool]$script:PetLocked
       idleEnabled = [bool]$script:PetIdleEnabled
+      scale = [double]$script:PetScaleFactor
+      turnOnDrag = [bool]$script:PetTurnOnDrag
+      chatterEnabled = [bool]$script:PetChatterEnabled
+      trayEnabled = [bool]$script:PetTrayEnabled
     }
     $json = $payload | ConvertTo-Json -Compress
     $tmp = "$($script:PetStatePath).tmp"
@@ -225,6 +312,7 @@ function Save-PetState {
 }
 
 Load-PetState
+Apply-PetScaleGeometry -Factor $script:PetScaleFactor
 if ($null -ne $script:PetSavedLeft -and $null -ne $script:PetSavedTop) {
   Set-PetWindowPosition -Left $script:PetSavedLeft -Top $script:PetSavedTop
 } else {
@@ -250,6 +338,59 @@ $script:PetSpeechPhrases = @(
   '鱼鱼我啊，最喜欢偷懒了。',
   '吃白饭去咯～'
 )
+$script:PetPhrases = @{
+  'click' = $script:PetSpeechPhrases
+  'clickRepeat' = @(
+    '还戳？',
+    '再戳要收费了。',
+    '别戳啦，会扁的！',
+    '你手不累吗？',
+    '哼，再戳我就不理你了。'
+  )
+  'dragStart' = @(
+    '放我下来！',
+    '欸欸欸，别拎我！',
+    '要去哪儿呀？'
+  )
+  'dragEnd' = @(
+    '呼，站稳了。',
+    '下次轻点放。',
+    '这里风景不错。'
+  )
+  'reset' = @(
+    '回到老位置啦。',
+    '还是这里舒服。'
+  )
+  'idleChatter' = @(
+    '好无聊，陪我玩一会儿嘛。',
+    '摸鱼中……勿扰。',
+    '也不知道晚饭吃什么。',
+    '你还在忙吗？',
+    '我就在这里看着你。',
+    '偶尔也看看远处，休息一下眼睛吧。',
+    '坐久了，起来伸个懒腰吧。'
+  )
+  'greetMorning' = @(
+    '早上好，今天也要好好干活。',
+    '早啊，吃早饭了吗？'
+  )
+  'greetNoon' = @(
+    '中午好，记得吃饭。',
+    '午饭时间到，吃白饭去咯～'
+  )
+  'greetAfternoon' = @(
+    '下午好，别摸鱼……啊不对，我就是鱼。',
+    '下午了，再来一杯水吧。'
+  )
+  'greetEvening' = @(
+    '晚上好，今天辛苦啦。',
+    '晚上好，摸鱼时间开始。'
+  )
+  'greetNight' = @(
+    '这么晚还不睡？',
+    '夜深了，早点休息哦。'
+  )
+}
 
 $bubbleText = New-Object System.Windows.Controls.TextBlock
 $bubbleText.FontFamily = $script:PetFontFamily
@@ -330,11 +471,15 @@ function Position-PetSpeech {
 }
 
 function Show-PetSpeech {
-  param([string]$Text = '')
+  param([string]$Text = '', [string]$Category = 'click')
   if ([string]::IsNullOrEmpty($Text)) {
-    $phrase = $script:PetSpeechPhrases[(Get-Random -Minimum 0 -Maximum $script:PetSpeechPhrases.Count)]
-    if ($phrase -eq $script:PetLastPhrase -and $script:PetSpeechPhrases.Count -gt 1) {
-      $phrase = $script:PetSpeechPhrases[(Get-Random -Minimum 0 -Maximum $script:PetSpeechPhrases.Count)]
+    $pool = $script:PetSpeechPhrases
+    if (-not [string]::IsNullOrEmpty($Category) -and $script:PetPhrases.ContainsKey($Category)) {
+      $pool = $script:PetPhrases[$Category]
+    }
+    $phrase = $pool[(Get-Random -Minimum 0 -Maximum $pool.Count)]
+    if ($phrase -eq $script:PetLastPhrase -and $pool.Count -gt 1) {
+      $phrase = $pool[(Get-Random -Minimum 0 -Maximum $pool.Count)]
     }
     $script:PetLastPhrase = $phrase
     $Text = $phrase
@@ -347,9 +492,66 @@ function Show-PetSpeech {
 
 # ---------- Right-click menu styled after the DSH context menu ----------
 
+function Reset-PetChatterTimer {
+  $script:PetNextChatterAt = $script:PetClock.Elapsed.TotalSeconds + $script:PetIdleChatterAfter
+}
+
+function Get-PetGreetingCategory {
+  $hour = (Get-Date).Hour
+  if ($hour -ge 5 -and $hour -lt 11) { return 'greetMorning' }
+  if ($hour -ge 11 -and $hour -lt 14) { return 'greetNoon' }
+  if ($hour -ge 14 -and $hour -lt 18) { return 'greetAfternoon' }
+  if ($hour -ge 18 -and $hour -lt 23) { return 'greetEvening' }
+  return 'greetNight'
+}
+
 function Invoke-PetClick {
-  $script:PetClickAt = $script:PetClock.Elapsed.TotalSeconds
-  Show-PetSpeech
+  $now = $script:PetClock.Elapsed.TotalSeconds
+  $since = $now - $script:PetClickAt
+  if ($script:PetClickAt -lt -50 -or $since -gt 600) {
+    Show-PetSpeech -Category (Get-PetGreetingCategory)
+    $script:PetClickStreak = 1
+  } else {
+    if ($since -le 1.35) { $script:PetClickStreak++ } else { $script:PetClickStreak = 1 }
+    if ($script:PetClickStreak -ge 2) {
+      Show-PetSpeech -Category 'clickRepeat'
+    } else {
+      Show-PetSpeech -Category 'click'
+    }
+  }
+  $script:PetClickAt = $now
+  Reset-PetChatterTimer
+}
+
+function Update-PetOrientationVisual {
+  if ($script:PetOrientation -eq 'side') {
+    $script:PetImage.Source = $script:PetSideBitmap
+    # The supplied side sprite natively faces left; mirror it for right-facing.
+    if ($script:PetFacingLeft) { $script:PetFlipTransform.ScaleX = 1 } else { $script:PetFlipTransform.ScaleX = -1 }
+  } elseif ($script:PetOrientation -eq 'back') {
+    $script:PetImage.Source = $script:PetBackBitmap
+    $script:PetFlipTransform.ScaleX = 1
+  } else {
+    $script:PetImage.Source = $script:PetFrontBitmap
+    $script:PetFlipTransform.ScaleX = 1
+  }
+}
+
+function Set-PetOrientation {
+  param([string]$Orientation = 'front', [bool]$FacingLeft = $false)
+  if (-not ($Orientation -eq 'front' -or $Orientation -eq 'side' -or $Orientation -eq 'back')) { return }
+  $script:PetOrientation = $Orientation
+  $script:PetFacingLeft = [bool]$FacingLeft
+  Update-PetOrientationVisual
+}
+
+function Invoke-PetDoubleClick {
+  $next = 'front'
+  if ($script:PetOrientation -eq 'front') { $next = 'side' }
+  elseif ($script:PetOrientation -eq 'side') { $next = 'back' }
+  $facingLeft = ($next -eq 'side')
+  Set-PetOrientation -Orientation $next -FacingLeft $facingLeft
+  Reset-PetChatterTimer
 }
 
 function Close-PetMenu {
@@ -368,6 +570,7 @@ function Invoke-PetMenuCommand {
       Hide-PetSpeech
       Reset-PetWindowPosition
       Save-PetState
+      Show-PetSpeech -Category 'reset'
     }
     'lock' {
       $script:PetLocked = -not $script:PetLocked
@@ -385,7 +588,11 @@ function Invoke-PetMenuCommand {
     }
     'settings' {
       Hide-PetSpeech
-      Show-PetSettingsWindow
+      Show-PetSettingsWindow -PageIndex 0
+    }
+    'about' {
+      Hide-PetSpeech
+      Show-PetSettingsWindow -PageIndex 4
     }
     'exit' {
       $script:PetWindow.Close()
@@ -538,6 +745,8 @@ function New-PetMenuWindow {
   Add-PetMenuItem -Stack $stack -Label '再说一句' -Command 'say' -IconData 'M 3,4 L 13,4 L 13,11 L 7.5,11 L 4.5,13 L 4.5,11 L 3,11 Z'
   Add-PetMenuDivider -Stack $stack
   Add-PetMenuItem -Stack $stack -Label '设置…' -Command 'settings' -IconData 'M 2,5 H 14 M 2,11 H 14 M 5.5,3 V 7 M 10.5,9 V 13'
+  Add-PetMenuItem -Stack $stack -Label '关于大肥鱼…' -Command 'about' -IconData 'M 8,2 A 6,6 0 1 0 8,14 A 6,6 0 1 0 8,2 M 8,7.2 L 8,11 M 8,4.6 L 8,4.9'
+  Add-PetMenuDivider -Stack $stack
   Add-PetMenuItem -Stack $stack -Label '退出桌宠' -Command 'exit' -IconData 'M 4,4 L 12,12 M 12,4 L 4,12'
   return $menuWindow
 }
@@ -581,6 +790,10 @@ function Show-PetMenu {
 }
 
 $window.Add_MouseRightButtonUp({
+  if ($script:PetSingleClickTimer.IsEnabled) {
+    $script:PetSingleClickTimer.Stop()
+    $script:PetSecondClickPending = $false
+  }
   $point = $_.GetPosition($script:PetWindow)
   $cursorLeft = $script:PetWindow.Left + $point.X
   $cursorTop = $script:PetWindow.Top + $point.Y
@@ -590,6 +803,31 @@ $window.Add_MouseRightButtonUp({
 
 # ---------- Pointer handling: click vs drag, clamping, state persistence ----------
 
+$script:PetSingleClickTimer = New-Object System.Windows.Threading.DispatcherTimer
+$script:PetSingleClickTimer.Interval = [TimeSpan]::FromMilliseconds(260)
+$script:PetSingleClickTimer.Add_Tick({
+  $script:PetSingleClickTimer.Stop()
+  Invoke-PetClick
+})
+
+$window.Add_MouseWheel({
+  if (([System.Windows.Input.Keyboard]::Modifiers -band [System.Windows.Input.ModifierKeys]::Control) -ne 0) {
+    $levels = @(0.75, 1.0, 1.4)
+    $index = 1
+    for ($i = 0; $i -lt $levels.Count; $i++) {
+      if ([math]::Abs($levels[$i] - $script:PetScaleFactor) -lt 0.0001) { $index = $i }
+    }
+    if ($_.Delta -gt 0) { $index++ } else { $index-- }
+    if ($index -lt 0) { $index = 0 }
+    if ($index -ge $levels.Count) { $index = $levels.Count - 1 }
+    if ([math]::Abs($levels[$index] - $script:PetScaleFactor) -gt 0.0001) {
+      Set-PetScale -Factor $levels[$index]
+    }
+    Reset-PetChatterTimer
+    $_.Handled = $true
+  }
+})
+
 $image.Add_MouseLeftButtonDown({
   if ($_.ChangedButton -ne [System.Windows.Input.MouseButton]::Left) { return }
   $point = $_.GetPosition($script:PetWindow)
@@ -597,8 +835,21 @@ $image.Add_MouseLeftButtonDown({
   $script:PetDragOffsetY = $point.Y
   $script:PetPressed = $true
   $script:PetDragMoved = $false
+  $script:PetActuallyMoved = $false
+  $script:PetDragSpoken = $false
+  $script:PetDragStartLeft = $script:PetWindow.Left
+  $script:PetDragStartTop = $script:PetWindow.Top
+  $script:PetPreDragOrientation = $script:PetOrientation
+  $script:PetPreDragFacingLeft = $script:PetFacingLeft
+  if ($script:PetSingleClickTimer.IsEnabled) {
+    $script:PetSingleClickTimer.Stop()
+    $script:PetSecondClickPending = $true
+  } else {
+    $script:PetSecondClickPending = $false
+  }
   $script:PetDragging = (-not $script:PetLocked)
   Hide-PetSpeech
+  Reset-PetChatterTimer
   $null = $script:PetWindow.CaptureMouse()
   $_.Handled = $true
 })
@@ -612,32 +863,64 @@ $window.Add_MouseMove({
     if (([math]::Abs($dx) + [math]::Abs($dy)) -gt 3.0) { $script:PetDragMoved = $true }
   }
   if ($script:PetDragging -and $script:PetDragMoved) {
+    if (-not $script:PetDragSpoken) {
+      $script:PetDragSpoken = $true
+      Show-PetSpeech -Category 'dragStart'
+    }
     Set-PetWindowPosition -Left ($script:PetWindow.Left + $dx) -Top ($script:PetWindow.Top + $dy)
+    $script:PetActuallyMoved = $true
+    if ($script:PetTurnOnDrag) {
+      $movedX = $script:PetWindow.Left - $script:PetDragStartLeft
+      $movedY = $script:PetWindow.Top - $script:PetDragStartTop
+      if ([math]::Abs($movedX) -gt 2.5 -and [math]::Abs($movedX) -ge ([math]::Abs($movedY) * 0.9)) {
+        Set-PetOrientation -Orientation 'side' -FacingLeft ($movedX -lt 0)
+      } else {
+        Set-PetOrientation -Orientation 'front' -FacingLeft $false
+      }
+    }
+    if ($script:PetBubbleWindow.IsVisible) { Position-PetSpeech }
   }
 })
 
 $window.Add_MouseLeftButtonUp({
   if (-not $script:PetPressed) { return }
   $wasDrag = $script:PetDragMoved
+  $wasMoved = $script:PetActuallyMoved
   $script:PetPressed = $false
   $script:PetDragging = $false
   $script:PetDragMoved = $false
+  $script:PetActuallyMoved = $false
   $null = $script:PetWindow.ReleaseMouseCapture()
   $_.Handled = $true
   if ($wasDrag) {
-    Save-PetState
+    Set-PetOrientation -Orientation $script:PetPreDragOrientation -FacingLeft $script:PetPreDragFacingLeft
+    $script:PetSecondClickPending = $false
+    if ($wasMoved) {
+      Save-PetState
+      Show-PetSpeech -Category 'dragEnd'
+    }
+    Reset-PetChatterTimer
+  } elseif ($script:PetSecondClickPending) {
+    $script:PetSecondClickPending = $false
+    Invoke-PetDoubleClick
   } else {
-    Invoke-PetClick
+    $script:PetSingleClickTimer.Stop()
+    $script:PetSingleClickTimer.Start()
   }
 })
 
 $window.Add_LostMouseCapture({
   if ($script:PetPressed) {
     $wasDrag = $script:PetDragMoved
+    $wasMoved = $script:PetActuallyMoved
     $script:PetPressed = $false
     $script:PetDragging = $false
     $script:PetDragMoved = $false
-    if ($wasDrag) { Save-PetState }
+    $script:PetActuallyMoved = $false
+    if ($wasDrag) {
+      Set-PetOrientation -Orientation $script:PetPreDragOrientation -FacingLeft $script:PetPreDragFacingLeft
+      if ($wasMoved) { Save-PetState }
+    }
   }
 })
 
@@ -650,8 +933,10 @@ $window.Add_Closing({
   Close-PetMenu
   Hide-PetSpeech
   try { Close-PetSettingsWindow } catch { }
+  try { Close-PetTray } catch { }
   try { $script:PetFrameTimer.Stop() } catch { }
   try { $script:PetStateSyncTimer.Stop() } catch { }
+  try { $script:PetSingleClickTimer.Stop() } catch { }
 })
 
 # ---------- Per-frame transforms: idle breathing/sway + click bounce ----------
@@ -690,11 +975,19 @@ $script:PetFrameTimer.Add_Tick({
   if ($script:PetBubbleWindow.IsVisible -and $t -gt $script:PetBubbleUntil) {
     Hide-PetSpeech
   }
+
+  if ($script:PetChatterEnabled -and $t -gt $script:PetNextChatterAt -and $script:PetWindow.IsVisible -and -not $script:PetPressed -and $null -eq $script:PetMenuWindow -and $null -eq $script:PetSettingsWindow -and -not $script:PetBubbleWindow.IsVisible) {
+    Show-PetSpeech -Category 'idleChatter'
+    $script:PetNextChatterAt = $t + $script:PetIdleChatterAfter
+  }
 })
 
 $window.Add_Loaded({
   $script:PetFrameTimer.Start()
   $script:PetStateSyncTimer.Start()
+  try { Initialize-PetTray } catch { }
+  try { Update-PetTrayVisibility } catch { }
+  Reset-PetChatterTimer
   $script:PetWindow.Topmost = $true
 })
 

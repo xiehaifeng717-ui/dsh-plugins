@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Whale pet",
-    "description": "An always-on-top Windows whale-girl desktop pet with idle motion, local speech bubbles, a DSH-style context menu, drag bounds, and remembered position. Open Settings… from its context menu for a centered DSH-style settings window, or use the dedicated Whale pet section inside DSH settings."
+    "description": "An always-on-top Windows whale-girl desktop pet with idle motion, local speech bubbles, three-view drag turns and double-click orientation changes, three size presets with Ctrl+wheel scaling, a context-aware local dialogue library with optional idle chatter, a system tray icon, saved position, a DSH-style context menu and settings panel, and a dedicated section inside DSH settings."
   }
 }

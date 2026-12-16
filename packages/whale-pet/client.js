@@ -21,13 +21,33 @@ window.__ModuleLoader__.load({
       'reset.title': '回到右下角',
       'reset.desc': '把桌宠移回主显示器工作区的右下角。',
       'reset.action': '回到右下角',
+      'group.appearance': '外观设置',
+      'group.interaction': '互动设置',
+      'scale.title': '尺寸档位',
+      'scale.desc': '小 / 中 / 大三档，也可按住 Ctrl 在桌宠上滚动滚轮切换。',
+      'scale.small': '小',
+      'scale.medium': '中',
+      'scale.large': '大',
+      'turn.title': '拖动时转向',
+      'turn.desc': '拖动时按左右方向显示侧面，松手恢复原来的朝向；关闭后拖动不换图。',
+      'tray.title': '系统托盘图标',
+      'tray.desc': '在任务栏通知区域显示大肥鱼图标；左键显示或隐藏，右键可打开设置或退出。',
+      'chatter.title': '主动碎碎念',
+      'chatter.desc': '长时间无操作时偶尔主动冒一句，带冷却时间；关闭后只在你点击、拖动时说话。',
+      'interaction.note': '本地台词已扩充：按时段问候、连点回应、拖动、复位都有不同台词；全部内容在本地，不联网、不调用模型。',
+      'upcoming.walk.title': '自动散步',
+      'upcoming.walk.desc': '空闲时在屏幕范围内随机走动，可随时关闭。',
+      'upcoming.focus.title': '番茄钟与提醒',
+      'upcoming.focus.desc': '整点、喝水、专注计时，用气泡和 Q 弹提醒。',
+      'upcoming.quiet.title': '勿扰 / 安静时段',
+      'upcoming.quiet.desc': '设定时间段内减少主动打扰。',
+      'upcoming.dsh.title': 'DSH 工作状态气泡',
+      'upcoming.dsh.desc': '思考、调用工具、完成、出错时在桌宠头顶显示状态。',
+      'upcoming.notice.title': '任务完成提醒',
+      'upcoming.notice.desc': '任务完成或等待确认时提醒，并可回到对应会话。',
+      'upcoming.sessions.title': '多会话状态',
+      'upcoming.sessions.desc': '跟随当前活跃会话，会话之间互不串扰。',
       'upcoming.badge': '即将推出',
-      'upcoming.appearance.title': '外观',
-      'upcoming.appearance.desc': '尺寸档位 · 三视图切换 · 自动散步',
-      'upcoming.interaction.title': '互动',
-      'upcoming.interaction.desc': '本地台词扩充 · 番茄钟与提醒 · 勿扰 / 安静时段',
-      'upcoming.dsh.title': 'DSH 联动',
-      'upcoming.dsh.desc': '工作状态气泡 · 任务完成提醒 · 多会话状态',
       'about.role.title': '角色原作',
       'about.role.desc': '「溟月」/ 鲸鱼娘',
       'about.role.value': '上善无形',
@@ -40,9 +60,14 @@ window.__ModuleLoader__.load({
       'about.license.title': '形象许可',
       'about.license.desc': '署名 · 非商业 · 相同方式共享',
       'about.license.value': 'CC BY-NC-SA 4.0',
+      'about.code.title': '代码许可',
+      'about.code.desc': '插件代码',
+      'about.code.value': 'MIT',
       'about.statement.title': '声明',
       'about.statement.desc': '非官方同人作品，与 DeepSeek 无关联；不商用、不牟利。',
       'about.note': '完整来源、作者与许可原文见插件目录 assets/character/ATTRIBUTION.md 与 LICENSE-dafeiyu-pet.txt。',
+      'about.copy': '复制署名',
+      'about.copied': '已复制署名',
       'nav.label': '大肥鱼桌宠',
     }
 
@@ -62,13 +87,33 @@ window.__ModuleLoader__.load({
       'reset.title': 'Return to bottom-right',
       'reset.desc': 'Moves the pet back to the bottom-right corner of the primary monitor work area.',
       'reset.action': 'Move there',
+      'group.appearance': 'Appearance settings',
+      'group.interaction': 'Interaction settings',
+      'scale.title': 'Size preset',
+      'scale.desc': 'Small, medium, or large; alternatively hold Ctrl and scroll the mouse wheel over the pet.',
+      'scale.small': 'Small',
+      'scale.medium': 'Medium',
+      'scale.large': 'Large',
+      'turn.title': 'Turn while dragging',
+      'turn.desc': 'Shows the side view for horizontal drags and restores the previous view on release. When off, dragging keeps the current view.',
+      'tray.title': 'System tray icon',
+      'tray.desc': 'Shows a whale icon in the notification area. Left-click toggles visibility; right-click opens settings or exits.',
+      'chatter.title': 'Idle chatter',
+      'chatter.desc': 'Occasionally says a line when you have been away for a while, with a cooldown. When off, the pet only reacts to your clicks and drags.',
+      'interaction.note': 'Local lines are expanded: time-of-day greetings, repeated-click replies, drag and reset reactions all draw from the local library. No network or model calls.',
+      'upcoming.walk.title': 'Automatic walking',
+      'upcoming.walk.desc': 'Wanders around inside the screen when idle; can be switched off at any time.',
+      'upcoming.focus.title': 'Focus timer and reminders',
+      'upcoming.focus.desc': 'Hourly chimes, water reminders, and a focus timer delivered with bubbles and a bounce.',
+      'upcoming.quiet.title': 'Quiet hours',
+      'upcoming.quiet.desc': 'Reduces proactive interruptions during a chosen time window.',
+      'upcoming.dsh.title': 'DSH work-status bubble',
+      'upcoming.dsh.desc': 'Shows thinking, tool use, completion, and error states above the pet.',
+      'upcoming.notice.title': 'Task notifications',
+      'upcoming.notice.desc': 'Alerts you when a task finishes or needs confirmation, and can jump back to that session.',
+      'upcoming.sessions.title': 'Multi-session awareness',
+      'upcoming.sessions.desc': 'Follows the active session without mixing state between sessions.',
       'upcoming.badge': 'Coming soon',
-      'upcoming.appearance.title': 'Appearance',
-      'upcoming.appearance.desc': 'Size presets · three-view turns · automatic walking',
-      'upcoming.interaction.title': 'Interaction',
-      'upcoming.interaction.desc': 'More local lines · focus timer and reminders · quiet hours',
-      'upcoming.dsh.title': 'DSH integration',
-      'upcoming.dsh.desc': 'Work-status bubbles · task reminders · multi-session awareness',
       'about.role.title': 'Original character',
       'about.role.desc': '“Mingyue” / whale girl',
       'about.role.value': '上善无形',
@@ -81,9 +126,14 @@ window.__ModuleLoader__.load({
       'about.license.title': 'Artwork license',
       'about.license.desc': 'Attribution · non-commercial · share-alike',
       'about.license.value': 'CC BY-NC-SA 4.0',
+      'about.code.title': 'Code license',
+      'about.code.desc': 'Plugin code',
+      'about.code.value': 'MIT',
       'about.statement.title': 'Statement',
       'about.statement.desc': 'Unofficial fan work, not affiliated with DeepSeek; non-commercial only.',
       'about.note': 'Full source, credits and license text: assets/character/ATTRIBUTION.md and LICENSE-dafeiyu-pet.txt in the plugin package.',
+      'about.copy': 'Copy credits',
+      'about.copied': 'Credits copied',
       'nav.label': 'Whale pet',
     }
 
@@ -100,6 +150,13 @@ window.__ModuleLoader__.load({
 .dwp-row-desc{margin-top:3px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary,#aab1c4);overflow-wrap:anywhere}
 .dwp-row-control{display:flex;align-items:center;flex-shrink:0;gap:8px}
 .dwp-row-value{font-size:12.5px;line-height:18px;color:var(--dsw-alias-label-primary,#f4f5fa);text-align:right;white-space:nowrap}
+.dwp-segments{display:inline-flex;align-items:center;gap:4px}
+.dwp-segment{appearance:none;border:1px solid var(--dsw-alias-border-l2,rgba(255,255,255,.18));background:var(--dsw-alias-bg-layer-2,rgba(48,56,76,.88));color:var(--dsw-alias-label-primary,#f4f5fa);border-radius:8px;padding:5px 11px;font-family:inherit;font-size:12.5px;line-height:18px;cursor:pointer;white-space:nowrap}
+.dwp-segment:hover:not(:disabled){filter:brightness(1.14)}
+.dwp-segment.is-active{background:var(--dsw-alias-brand-primary,#4f93a8);border-color:transparent;color:#fff}
+.dwp-segment:disabled{opacity:.55;cursor:default}
+.dwp-segment:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#79c4ff);outline-offset:2px}
+.dwp-actions{display:flex;align-items:center;gap:8px;margin-top:12px}
 .dwp-switch{position:relative;display:inline-flex;flex:0 0 auto;width:38px;height:22px;padding:0;border:0;border-radius:11px;background:var(--dsw-alias-state-idle-primary,#59617a);cursor:pointer;transition:background .15s ease}
 .dwp-switch.is-on{background:var(--dsw-alias-brand-primary,#4f93a8)}
 .dwp-switch:disabled{opacity:.55;cursor:default}
@@ -156,11 +213,28 @@ window.__ModuleLoader__.load({
         props.control ? h('div', { className: 'dwp-row-control' }, props.control) : null)
     }
 
+    function Segmented(props) {
+      return h('div', { className: 'dwp-segments', role: 'group', 'aria-label': props.label },
+        ...props.options.map(option => {
+          const active = Math.abs(Number(props.value) - option.value) < 0.0001
+          return h('button', {
+            key: String(option.value),
+            type: 'button',
+            className: 'dwp-segment' + (active ? ' is-active' : ''),
+            'aria-pressed': active ? 'true' : 'false',
+            'aria-label': option.label,
+            disabled: props.disabled,
+            onClick: () => { if (!props.disabled && !active) props.onChange(option.value) },
+          }, option.label)
+        }))
+    }
+
     function WhalePetSettings(props) {
       const t = typeof props.t === 'function' ? props.t : key => key
       const [state, setState] = React.useState(null)
       const [error, setError] = React.useState('')
       const [busy, setBusy] = React.useState('')
+      const [copied, setCopied] = React.useState(false)
       const alive = React.useRef(true)
 
       const load = React.useCallback(async () => {
@@ -206,6 +280,34 @@ window.__ModuleLoader__.load({
         }
       }
 
+      const copyCredits = async () => {
+        const text = [
+          '角色原作：上善无形（「溟月」/ 鲸鱼娘）',
+          'DeepSeek 女仆鲸鱼娘二次设计：ZipZipPipe',
+          '三视图素材来源：1190fasheqi/dafeiyu-pet（MIT）',
+          '形象许可：CC BY-NC-SA 4.0（署名、非商业、相同方式共享）',
+          '非官方同人作品，与 DeepSeek 无关联。',
+        ].join('\n')
+        try {
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            await navigator.clipboard.writeText(text)
+          } else {
+            const area = document.createElement('textarea')
+            area.value = text
+            area.style.position = 'fixed'
+            area.style.opacity = '0'
+            document.body.appendChild(area)
+            area.select()
+            const ok = document.execCommand('copy')
+            area.remove()
+            if (!ok) throw new Error('copy failed')
+          }
+          setCopied(true)
+        } catch (err) {
+          setError(t('save.failed'))
+        }
+      }
+
       const title = h('h2', { className: 'dwp-title' }, t('section.title'))
       const subtitle = h('p', { className: 'dwp-subtitle' }, t('section.subtitle'))
 
@@ -219,16 +321,12 @@ window.__ModuleLoader__.load({
           h('div', { className: 'dwp-card' }, h('div', { className: 'dwp-loading' }, t('loading'))))
       }
 
-      const upcoming = [
-        { key: 'appearance' },
-        { key: 'interaction' },
-        { key: 'dsh' },
-      ]
-      const aboutRows = [
-        ['role', null],
-        ['design', null],
-        ['asset', null],
-        ['license', null],
+      const upcoming = ['walk', 'focus', 'quiet', 'dsh', 'notice', 'sessions']
+      const aboutRows = ['role', 'design', 'asset', 'license', 'code']
+      const scaleOptions = [
+        { value: 0.75, label: t('scale.small') },
+        { value: 1, label: t('scale.medium') },
+        { value: 1.4, label: t('scale.large') },
       ]
 
       return h('div', { className: 'dwp-page' },
@@ -259,6 +357,16 @@ window.__ModuleLoader__.load({
             }),
           }),
           h(SettingRow, {
+            title: t('tray.title'),
+            desc: t('tray.desc'),
+            control: h(Toggle, {
+              checked: state.trayEnabled !== false,
+              disabled: busy === 'trayEnabled',
+              label: t('tray.title'),
+              onChange: value => { update({ trayEnabled: value }, 'trayEnabled') },
+            }),
+          }),
+          h(SettingRow, {
             title: t('reset.title'),
             desc: t('reset.desc'),
             last: true,
@@ -269,18 +377,56 @@ window.__ModuleLoader__.load({
               onClick: () => { update({ resetPosition: true }, 'reset') },
             }, t('reset.action')),
           })),
+        h('div', { className: 'dwp-group-label' }, t('group.appearance')),
+        h('div', { className: 'dwp-card' },
+          h(SettingRow, {
+            title: t('scale.title'),
+            desc: t('scale.desc'),
+            control: h(Segmented, {
+              label: t('scale.title'),
+              options: scaleOptions,
+              value: Number(state.scale) || 1,
+              disabled: busy === 'scale',
+              onChange: value => { update({ scale: value }, 'scale') },
+            }),
+          }),
+          h(SettingRow, {
+            title: t('turn.title'),
+            desc: t('turn.desc'),
+            last: true,
+            control: h(Toggle, {
+              checked: state.turnOnDrag !== false,
+              disabled: busy === 'turnOnDrag',
+              label: t('turn.title'),
+              onChange: value => { update({ turnOnDrag: value }, 'turnOnDrag') },
+            }),
+          })),
+        h('div', { className: 'dwp-group-label' }, t('group.interaction')),
+        h('div', { className: 'dwp-card' },
+          h(SettingRow, {
+            title: t('chatter.title'),
+            desc: t('chatter.desc'),
+            last: true,
+            control: h(Toggle, {
+              checked: state.chatterEnabled !== false,
+              disabled: busy === 'chatterEnabled',
+              label: t('chatter.title'),
+              onChange: value => { update({ chatterEnabled: value }, 'chatterEnabled') },
+            }),
+          })),
+        h('p', { className: 'dwp-note' }, t('interaction.note')),
         h('div', { className: 'dwp-group-label' }, t('group.upcoming')),
         h('div', { className: 'dwp-card' },
-          ...upcoming.map((item, index) => h(SettingRow, {
-            key: item.key,
-            title: t(`upcoming.${item.key}.title`),
-            desc: t(`upcoming.${item.key}.desc`),
+          ...upcoming.map((key, index) => h(SettingRow, {
+            key,
+            title: t(`upcoming.${key}.title`),
+            desc: t(`upcoming.${key}.desc`),
             last: index === upcoming.length - 1,
             control: h('span', { className: 'dwp-badge' }, t('upcoming.badge')),
           }))),
         h('div', { className: 'dwp-group-label' }, t('group.about')),
         h('div', { className: 'dwp-card' },
-          ...aboutRows.map(([key], index) => h(SettingRow, {
+          ...aboutRows.map(key => h(SettingRow, {
             key,
             title: t(`about.${key}.title`),
             desc: t(`about.${key}.desc`),
@@ -292,6 +438,12 @@ window.__ModuleLoader__.load({
             desc: t('about.statement.desc'),
             last: true,
           })),
+        h('div', { className: 'dwp-actions' },
+          h('button', {
+            type: 'button',
+            className: 'dwp-button',
+            onClick: copyCredits,
+          }, copied ? t('about.copied') : t('about.copy'))),
         h('p', { className: 'dwp-note' }, t('about.note')))
     }
 
