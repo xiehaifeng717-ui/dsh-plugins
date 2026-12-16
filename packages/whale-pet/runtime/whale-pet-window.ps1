@@ -1,7 +1,8 @@
 ﻿param(
   [Parameter(Mandatory = $true)][string]$ImagePath,
   [Parameter(Mandatory = $true)][int]$ParentPid,
-  [Parameter(Mandatory = $false)][string]$StatePath = ''
+  [Parameter(Mandatory = $false)][string]$StatePath = '',
+  [Parameter(Mandatory = $false)][string]$StatusPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -12,15 +13,65 @@ Add-Type -AssemblyName WindowsBase
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 public static class WhalePetNative {
+  [StructLayout(LayoutKind.Sequential)]
+  public struct RECT { public int Left, Top, Right, Bottom; }
+  [StructLayout(LayoutKind.Sequential)]
+  public struct MONITORINFO {
+    public int cbSize;
+    public RECT rcMonitor;
+    public RECT rcWork;
+    public uint dwFlags;
+  }
   [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
   public static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
   [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
   public static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder buffer, int size);
+  [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hWnd, uint flags);
+  [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr hWnd, uint flags);
+  [DllImport("user32.dll")] public static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int command);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   public static void MakeClickThrough(IntPtr hwnd) {
     long ex = GetWindowLongPtr(hwnd, -20).ToInt64();
     ex |= 0x20 | 0x80 | 0x08000000; // WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
     SetWindowLongPtr(hwnd, -20, new IntPtr(ex));
+  }
+  public static void SetBubbleInteractive(IntPtr hwnd, bool interactive) {
+    long ex = GetWindowLongPtr(hwnd, -20).ToInt64();
+    ex |= 0x80; // tool window
+    if (interactive) {
+      ex &= ~(0x20L | 0x08000000L); // receive clicks and activation
+    } else {
+      ex |= 0x20L | 0x08000000L; // transparent and never activate
+    }
+    SetWindowLongPtr(hwnd, -20, new IntPtr(ex));
+  }
+  public static bool IsForegroundFullscreen(int selfPid) {
+    IntPtr foreground = GetForegroundWindow();
+    if (foreground == IntPtr.Zero) return false;
+    uint pid;
+    GetWindowThreadProcessId(foreground, out pid);
+    if (pid == (uint)selfPid) return false;
+    var cls = new StringBuilder(128);
+    GetClassName(foreground, cls, cls.Capacity);
+    string name = cls.ToString();
+    if (name == "Progman" || name == "WorkerW" || name == "Shell_TrayWnd" || name == "Shell_SecondaryTrayWnd") return false;
+    IntPtr root = GetAncestor(foreground, 2); // GA_ROOT
+    if (root != IntPtr.Zero) foreground = root;
+    RECT rect;
+    if (!GetWindowRect(foreground, out rect)) return false;
+    IntPtr monitor = MonitorFromWindow(foreground, 2); // MONITOR_DEFAULTTONEAREST
+    var info = new MONITORINFO();
+    info.cbSize = Marshal.SizeOf(typeof(MONITORINFO));
+    if (!GetMonitorInfo(monitor, ref info)) return false;
+    return rect.Left <= info.rcMonitor.Left && rect.Top <= info.rcMonitor.Top
+      && rect.Right >= info.rcMonitor.Right && rect.Bottom >= info.rcMonitor.Bottom;
   }
 }
 '@
@@ -60,6 +111,24 @@ $script:PetDragStartLeft = 0.0
 $script:PetDragStartTop = 0.0
 $script:PetDragSpoken = $false
 $script:PetActuallyMoved = $false
+$script:PetStatusPath = $StatusPath
+$script:PetDshStatusEnabled = $true
+$script:PetDshNotifyEnabled = $true
+$script:PetAutoHideFullscreen = $true
+$script:PetDshStatusRevision = -1.0
+$script:PetDshStatusSnapshot = $null
+$script:PetLastStatusText = ''
+$script:PetDshShownKey = ''
+$script:PetBubbleSource = 'pet'
+$script:PetBubbleTone = 'info'
+$script:PetBubbleClickable = $false
+$script:PetBubbleSessionId = ''
+$script:PetFocusRequestPath = ''
+if (-not [string]::IsNullOrWhiteSpace($StatePath)) {
+  $script:PetFocusRequestPath = Join-Path (Split-Path -Parent $StatePath) 'focus-request.json'
+}
+$script:PetUserHidden = $false
+$script:PetFullscreenHidden = $false
 
 function New-PetBrush {
   param([byte]$A, [byte]$R, [byte]$G, [byte]$B)
@@ -78,6 +147,14 @@ $script:PetBubbleBgBrush = New-PetBrush 246 31 33 48
 $script:PetBubbleBorderBrush = New-PetBrush 34 255 255 255
 $script:PetBubbleTextBrush = New-PetBrush 255 246 247 252
 $script:PetBubbleMutedBrush = New-PetBrush 255 184 188 208
+$script:PetBubbleToneBrushes = @{
+  info = @{ Bg = $script:PetBubbleBgBrush; Border = $script:PetBubbleBorderBrush }
+  working = @{ Bg = (New-PetBrush 246 24 43 64); Border = (New-PetBrush 105 89 170 214) }
+  waiting = @{ Bg = (New-PetBrush 248 54 40 16); Border = (New-PetBrush 140 232 174 96) }
+  done = @{ Bg = (New-PetBrush 246 18 47 37); Border = (New-PetBrush 115 94 196 142) }
+  error = @{ Bg = (New-PetBrush 248 57 24 28); Border = (New-PetBrush 145 238 112 122) }
+  warning = @{ Bg = (New-PetBrush 246 52 41 20); Border = (New-PetBrush 125 232 178 90) }
+}
 
 . (Join-Path $PSScriptRoot 'whale-pet-settings.ps1')
 . (Join-Path $PSScriptRoot 'whale-pet-tray.ps1')
@@ -272,6 +349,9 @@ function Load-PetState {
     if ($names -contains 'turnOnDrag') { $script:PetTurnOnDrag = [bool]$state.turnOnDrag }
     if ($names -contains 'chatterEnabled') { $script:PetChatterEnabled = [bool]$state.chatterEnabled }
     if ($names -contains 'trayEnabled') { $script:PetTrayEnabled = [bool]$state.trayEnabled }
+    if ($names -contains 'dshStatusEnabled') { $script:PetDshStatusEnabled = [bool]$state.dshStatusEnabled }
+    if ($names -contains 'dshNotifyEnabled') { $script:PetDshNotifyEnabled = [bool]$state.dshNotifyEnabled }
+    if ($names -contains 'autoHideFullscreen') { $script:PetAutoHideFullscreen = [bool]$state.autoHideFullscreen }
     if (($names -contains 'left') -and ($names -contains 'top')) {
       try {
         $l = [double]$state.left
@@ -293,7 +373,7 @@ function Save-PetState {
       New-Item -ItemType Directory -Path $dir -Force | Out-Null
     }
     $payload = [ordered]@{
-      version = 3
+      version = 4
       left = [math]::Round($script:PetWindow.Left, 2)
       top = [math]::Round($script:PetWindow.Top, 2)
       locked = [bool]$script:PetLocked
@@ -302,6 +382,9 @@ function Save-PetState {
       turnOnDrag = [bool]$script:PetTurnOnDrag
       chatterEnabled = [bool]$script:PetChatterEnabled
       trayEnabled = [bool]$script:PetTrayEnabled
+      dshStatusEnabled = [bool]$script:PetDshStatusEnabled
+      dshNotifyEnabled = [bool]$script:PetDshNotifyEnabled
+      autoHideFullscreen = [bool]$script:PetAutoHideFullscreen
     }
     $json = $payload | ConvertTo-Json -Compress
     $tmp = "$($script:PetStatePath).tmp"
@@ -407,6 +490,7 @@ $bubbleCard.BorderBrush = $script:PetBubbleBorderBrush
 $bubbleCard.BorderThickness = [System.Windows.Thickness]::new(1)
 $bubbleCard.Padding = [System.Windows.Thickness]::new(12, 7, 12, 7)
 $bubbleCard.Child = $bubbleText
+$script:PetBubbleCard = $bubbleCard
 $bubbleShadow = New-Object System.Windows.Media.Effects.DropShadowEffect
 $bubbleShadow.BlurRadius = 16
 $bubbleShadow.ShadowDepth = 4
@@ -440,14 +524,87 @@ $script:PetBubbleText = $bubbleText
 $bubbleWindow.Add_SourceInitialized({
   try {
     $helper = New-Object System.Windows.Interop.WindowInteropHelper($script:PetBubbleWindow)
-    [WhalePetNative]::MakeClickThrough($helper.Handle)
+    if ($script:PetBubbleClickable) {
+      [WhalePetNative]::SetBubbleInteractive($helper.Handle, $true)
+    } else {
+      [WhalePetNative]::MakeClickThrough($helper.Handle)
+    }
   } catch { }
 })
+
+$bubbleWindow.Add_MouseLeftButtonUp({
+  if (-not $script:PetBubbleClickable) { return }
+  $sessionId = $script:PetBubbleSessionId
+  if ([string]::IsNullOrWhiteSpace($sessionId) -or [string]::IsNullOrWhiteSpace($script:PetFocusRequestPath)) { return }
+  try {
+    $dir = Split-Path -Parent $script:PetFocusRequestPath
+    if (-not [string]::IsNullOrEmpty($dir) -and -not (Test-Path -LiteralPath $dir)) {
+      New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    }
+    $request = [ordered]@{
+      requestId = [guid]::NewGuid().ToString('N')
+      sessionId = $sessionId
+      at = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    }
+    $json = $request | ConvertTo-Json -Compress
+    $tmp = "$($script:PetFocusRequestPath).$PID.tmp"
+    [System.IO.File]::WriteAllText($tmp, $json, (New-Object System.Text.UTF8Encoding($false)))
+    Move-Item -LiteralPath $tmp -Destination $script:PetFocusRequestPath -Force
+  } catch { }
+  try {
+    # The plugin Host runs in DSH's Node process, which has no window handle.
+    # Prefer that process when it has one, otherwise find the Electron window.
+    $dshWindow = [IntPtr]::Zero
+    $parent = Get-Process -Id $script:PetParentPid -ErrorAction SilentlyContinue
+    if ($null -ne $parent -and $parent.MainWindowHandle -ne [IntPtr]::Zero) {
+      $dshWindow = $parent.MainWindowHandle
+    } else {
+      $candidate = Get-Process -ErrorAction SilentlyContinue |
+        Where-Object { $_.ProcessName -like '*DeepSeek Harness*' -and $_.MainWindowHandle -ne [IntPtr]::Zero } |
+        Sort-Object Id | Select-Object -First 1
+      if ($null -ne $candidate) { $dshWindow = $candidate.MainWindowHandle }
+    }
+    if ($dshWindow -ne [IntPtr]::Zero) {
+      [void][WhalePetNative]::ShowWindow($dshWindow, 9)
+      [void][WhalePetNative]::SetForegroundWindow($dshWindow)
+    }
+  } catch { }
+  Hide-PetSpeech
+  $_.Handled = $true
+})
+
+function Update-PetBubbleInteractivity {
+  try {
+    $script:PetBubbleWindow.Cursor = if ($script:PetBubbleClickable) {
+      [System.Windows.Input.Cursors]::Hand
+    } else {
+      [System.Windows.Input.Cursors]::Arrow
+    }
+    $helper = New-Object System.Windows.Interop.WindowInteropHelper($script:PetBubbleWindow)
+    if ($helper.Handle -ne [IntPtr]::Zero) {
+      [WhalePetNative]::SetBubbleInteractive($helper.Handle, [bool]$script:PetBubbleClickable)
+    }
+  } catch { }
+}
+
+function Set-PetBubbleTone {
+  param([string]$Tone = 'info')
+  if (-not $script:PetBubbleToneBrushes.ContainsKey($Tone)) { $Tone = 'info' }
+  $palette = $script:PetBubbleToneBrushes[$Tone]
+  $script:PetBubbleCard.Background = $palette.Bg
+  $script:PetBubbleCard.BorderBrush = $palette.Border
+}
 
 function Hide-PetSpeech {
   try {
     if ($script:PetBubbleWindow.IsVisible) { $script:PetBubbleWindow.Hide() }
   } catch { }
+  $script:PetBubbleSource = 'pet'
+  $script:PetBubbleTone = 'info'
+  $script:PetBubbleClickable = $false
+  $script:PetBubbleSessionId = ''
+  Set-PetBubbleTone -Tone 'info'
+  Update-PetBubbleInteractivity
 }
 
 function Position-PetSpeech {
@@ -471,7 +628,15 @@ function Position-PetSpeech {
 }
 
 function Show-PetSpeech {
-  param([string]$Text = '', [string]$Category = 'click')
+  param(
+    [string]$Text = '',
+    [string]$Category = 'click',
+    [string]$Source = 'pet',
+    [string]$Tone = 'info',
+    [double]$TtlSeconds = -1.0,
+    [bool]$Clickable = $false,
+    [string]$SessionId = ''
+  )
   if ([string]::IsNullOrEmpty($Text)) {
     $pool = $script:PetSpeechPhrases
     if (-not [string]::IsNullOrEmpty($Category) -and $script:PetPhrases.ContainsKey($Category)) {
@@ -484,10 +649,79 @@ function Show-PetSpeech {
     $script:PetLastPhrase = $phrase
     $Text = $phrase
   }
+  if ($TtlSeconds -lt 0) {
+    if ($Source -eq 'dsh') { $TtlSeconds = 0.0 } else { $TtlSeconds = 2.4 }
+  }
+  $script:PetBubbleSource = $Source
+  $script:PetBubbleTone = $Tone
+  $script:PetBubbleClickable = [bool]$Clickable
+  $script:PetBubbleSessionId = $SessionId
   $script:PetBubbleText.Text = $Text
-  $script:PetBubbleUntil = $script:PetClock.Elapsed.TotalSeconds + 2.4
+  if ($TtlSeconds -le 0) {
+    # DSH waiting alerts are persistent until the Host sends a newer snapshot.
+    $script:PetBubbleUntil = $script:PetClock.Elapsed.TotalSeconds + 3600.0
+  } else {
+    $script:PetBubbleUntil = $script:PetClock.Elapsed.TotalSeconds + $TtlSeconds
+  }
+  Set-PetBubbleTone -Tone $Tone
   if (-not $script:PetBubbleWindow.IsVisible) { $script:PetBubbleWindow.Show() }
+  Update-PetBubbleInteractivity
   Position-PetSpeech
+}
+
+function Update-PetDshPresentation {
+  $item = $null
+  $snapshot = $script:PetDshStatusSnapshot
+  if ($null -ne $snapshot) {
+    if ($script:PetDshNotifyEnabled -and $null -ne $snapshot.alert) {
+      $item = $snapshot.alert
+    } elseif ($script:PetDshStatusEnabled -and $null -ne $snapshot.stateBubble) {
+      $item = $snapshot.stateBubble
+    }
+  }
+  if ($null -eq $item) {
+    $script:PetDshShownKey = ''
+    if ($script:PetBubbleSource -eq 'dsh') { Hide-PetSpeech }
+    return
+  }
+  $key = [string]$item.key
+  if ($key -eq $script:PetDshShownKey -and $script:PetBubbleSource -eq 'dsh') { return }
+  $ttlMs = 0.0
+  try { $ttlMs = [double]$item.ttlMs } catch { $ttlMs = 0.0 }
+  $script:PetDshShownKey = $key
+  Show-PetSpeech -Text ([string]$item.text) -Source 'dsh' -Tone ([string]$item.tone) -TtlSeconds ($ttlMs / 1000.0) -Clickable ([bool]$item.clickable) -SessionId ([string]$item.sessionId)
+}
+
+function Sync-PetDshStatus {
+  if ([string]::IsNullOrWhiteSpace($script:PetStatusPath)) { return }
+  try {
+    if (-not (Test-Path -LiteralPath $script:PetStatusPath)) { return }
+    $raw = [System.IO.File]::ReadAllText($script:PetStatusPath, [System.Text.Encoding]::UTF8)
+    if ([string]::IsNullOrWhiteSpace($raw)) { return }
+    if ($raw -eq $script:PetLastStatusText) { return }
+    $status = $raw | ConvertFrom-Json
+    if ($null -eq $status) { return }
+    $revision = 0.0
+    try { $revision = [double]$status.revision } catch { $revision = 0.0 }
+    if ($revision -le $script:PetDshStatusRevision) { return }
+    $script:PetLastStatusText = $raw
+    $script:PetDshStatusRevision = $revision
+    $script:PetDshStatusSnapshot = $status
+    Update-PetDshPresentation
+  } catch { }
+}
+
+function Sync-PetFullscreenState {
+  $fullscreen = $false
+  if ($script:PetAutoHideFullscreen) {
+    try { $fullscreen = [WhalePetNative]::IsForegroundFullscreen($PID) } catch { $fullscreen = $false }
+  }
+  if ($fullscreen -eq $script:PetFullscreenHidden) { return }
+  $script:PetFullscreenHidden = $fullscreen
+  try { Update-PetVisibility } catch { }
+  if (-not $fullscreen -and -not $script:PetUserHidden -and $script:PetWindow.IsVisible) {
+    Reset-PetChatterTimer
+  }
 }
 
 # ---------- Right-click menu styled after the DSH context menu ----------
@@ -937,6 +1171,8 @@ $window.Add_Closing({
   try { $script:PetFrameTimer.Stop() } catch { }
   try { $script:PetStateSyncTimer.Stop() } catch { }
   try { $script:PetSingleClickTimer.Stop() } catch { }
+  try { $script:PetFullscreenTimer.Stop() } catch { }
+  try { $script:PetDshStatusTimer.Stop() } catch { }
 })
 
 # ---------- Per-frame transforms: idle breathing/sway + click bounce ----------
@@ -985,11 +1221,21 @@ $script:PetFrameTimer.Add_Tick({
 $window.Add_Loaded({
   $script:PetFrameTimer.Start()
   $script:PetStateSyncTimer.Start()
+  $script:PetDshStatusTimer.Start()
+  $script:PetFullscreenTimer.Start()
   try { Initialize-PetTray } catch { }
   try { Update-PetTrayVisibility } catch { }
   Reset-PetChatterTimer
   $script:PetWindow.Topmost = $true
 })
+
+$script:PetDshStatusTimer = New-Object System.Windows.Threading.DispatcherTimer
+$script:PetDshStatusTimer.Interval = [TimeSpan]::FromMilliseconds(280)
+$script:PetDshStatusTimer.Add_Tick({ Sync-PetDshStatus })
+
+$script:PetFullscreenTimer = New-Object System.Windows.Threading.DispatcherTimer
+$script:PetFullscreenTimer.Interval = [TimeSpan]::FromMilliseconds(1200)
+$script:PetFullscreenTimer.Add_Tick({ Sync-PetFullscreenState })
 
 $parentTimer = New-Object System.Windows.Threading.DispatcherTimer
 $parentTimer.Interval = [TimeSpan]::FromSeconds(2)

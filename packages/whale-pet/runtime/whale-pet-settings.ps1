@@ -15,6 +15,12 @@ $script:PetSettingsChatterTrack = $null
 $script:PetSettingsChatterKnob = $null
 $script:PetSettingsTrayTrack = $null
 $script:PetSettingsTrayKnob = $null
+$script:PetSettingsDshStatusTrack = $null
+$script:PetSettingsDshStatusKnob = $null
+$script:PetSettingsDshNotifyTrack = $null
+$script:PetSettingsDshNotifyKnob = $null
+$script:PetSettingsFullscreenTrack = $null
+$script:PetSettingsFullscreenKnob = $null
 $script:PetSettingsScaleButtons = @()
 
 $script:PetSettingsPanelBrush = New-PetBrush 250 25 31 47
@@ -54,6 +60,9 @@ function Update-PetSettingsControls {
   Set-PetToggleVisual -Track $script:PetSettingsTurnTrack -Knob $script:PetSettingsTurnKnob -On ([bool]$script:PetTurnOnDrag)
   Set-PetToggleVisual -Track $script:PetSettingsChatterTrack -Knob $script:PetSettingsChatterKnob -On ([bool]$script:PetChatterEnabled)
   Set-PetToggleVisual -Track $script:PetSettingsTrayTrack -Knob $script:PetSettingsTrayKnob -On ([bool]$script:PetTrayEnabled)
+  Set-PetToggleVisual -Track $script:PetSettingsDshStatusTrack -Knob $script:PetSettingsDshStatusKnob -On ([bool]$script:PetDshStatusEnabled)
+  Set-PetToggleVisual -Track $script:PetSettingsDshNotifyTrack -Knob $script:PetSettingsDshNotifyKnob -On ([bool]$script:PetDshNotifyEnabled)
+  Set-PetToggleVisual -Track $script:PetSettingsFullscreenTrack -Knob $script:PetSettingsFullscreenKnob -On ([bool]$script:PetAutoHideFullscreen)
   foreach ($entry in $script:PetSettingsScaleButtons) {
     if ($null -eq $entry) { continue }
     if ([math]::Abs([double]$entry.Scale - [double]$script:PetScaleFactor) -lt 0.0001) {
@@ -67,6 +76,8 @@ function Update-PetSettingsControls {
     }
   }
   try { Update-PetTrayVisibility } catch { }
+  try { Update-PetDshPresentation } catch { }
+  try { Sync-PetFullscreenState } catch { }
 }
 
 function New-PetLinkButton {
@@ -629,18 +640,50 @@ function Show-PetSettingsWindow {
   $contentHost.Children.Add($pageInteraction) | Out-Null
   $script:PetSettingsPages += $pageInteraction
 
-  # ----- DSH integration (future options) -----
+  # ----- DSH integration -----
   $pageDsh = New-PetSettingsPage -Title 'DSH 联动'
-  $rows = Add-PetSettingsGroup -Page $pageDsh -Label '即将推出'
-  $rows.Children.Add((New-PetSettingsRow -Title '工作状态气泡' -Description '思考、调用工具、完成、出错时在桌宠头顶显示状态。' -Control (New-PetBadge) -Last $false)) | Out-Null
-  $rows.Children.Add((New-PetSettingsRow -Title '任务完成提醒' -Description '任务完成或等待确认时提醒，并可回到对应会话。' -Control (New-PetBadge) -Last $false)) | Out-Null
-  $rows.Children.Add((New-PetSettingsRow -Title '多会话状态' -Description '跟随当前活跃会话，会话之间互不串扰。' -Control (New-PetBadge) -Last $true)) | Out-Null
+  $rows = Add-PetSettingsGroup -Page $pageDsh -Label 'DSH 状态提示'
+  $dshStatusToggle = New-PetToggleControl
+  $script:PetSettingsDshStatusTrack = $dshStatusToggle.Track
+  $script:PetSettingsDshStatusKnob = $dshStatusToggle.Knob
+  $dshStatusToggle.Track.Add_MouseLeftButtonUp({
+    param($sender, $eventArgs)
+    $script:PetDshStatusEnabled = -not $script:PetDshStatusEnabled
+    Save-PetState
+    Update-PetSettingsControls
+    if ($null -ne $eventArgs) { $eventArgs.Handled = $true }
+  })
+  $rows.Children.Add((New-PetSettingsRow -Title '工作状态提示' -Description '在桌宠上显示思考、调用工具、等待批准等实时状态。' -Control $dshStatusToggle.Track -Last $false)) | Out-Null
+  $dshNotifyToggle = New-PetToggleControl
+  $script:PetSettingsDshNotifyTrack = $dshNotifyToggle.Track
+  $script:PetSettingsDshNotifyKnob = $dshNotifyToggle.Knob
+  $dshNotifyToggle.Track.Add_MouseLeftButtonUp({
+    param($sender, $eventArgs)
+    $script:PetDshNotifyEnabled = -not $script:PetDshNotifyEnabled
+    Save-PetState
+    Update-PetSettingsControls
+    if ($null -ne $eventArgs) { $eventArgs.Handled = $true }
+  })
+  $rows.Children.Add((New-PetSettingsRow -Title '任务提醒' -Description '任务完成、出错或需要你确认时提醒；点击提醒气泡可回到对应会话。' -Control $dshNotifyToggle.Track -Last $true)) | Out-Null
+  $rows = Add-PetSettingsGroup -Page $pageDsh -Label '桌面行为'
+  $fullscreenToggle = New-PetToggleControl
+  $script:PetSettingsFullscreenTrack = $fullscreenToggle.Track
+  $script:PetSettingsFullscreenKnob = $fullscreenToggle.Knob
+  $fullscreenToggle.Track.Add_MouseLeftButtonUp({
+    param($sender, $eventArgs)
+    $script:PetAutoHideFullscreen = -not $script:PetAutoHideFullscreen
+    Save-PetState
+    Update-PetSettingsControls
+    if ($null -ne $eventArgs) { $eventArgs.Handled = $true }
+  })
+  $rows.Children.Add((New-PetSettingsRow -Title '全屏时自动隐藏' -Description '看视频、玩游戏或全屏演示时暂时隐藏桌宠，退出全屏后自动恢复。' -Control $fullscreenToggle.Track -Last $true)) | Out-Null
+  Add-PetSettingsNote -Page $pageDsh -Text '状态来自本机 DSH 会话事件，不上传、不调用模型。多会话同时运行时气泡会提示会话数量，并跟随当前活跃会话。'
   $contentHost.Children.Add($pageDsh) | Out-Null
   $script:PetSettingsPages += $pageDsh
 
   # ----- About and attribution -----
   $pageAbout = New-PetSettingsPage -Title '关于与署名'
-  $rows = Add-PetSettingsGroup -Page $pageAbout -Label '大肥鱼桌宠 · whale-pet 0.4.0'
+  $rows = Add-PetSettingsGroup -Page $pageAbout -Label '大肥鱼桌宠 · whale-pet 0.5.0'
   $rows.Children.Add((New-PetSettingsRow -Title '角色原作' -Description '「溟月」/ 鲸鱼娘' -Control (New-PetLinkValue -Value '上善无形' -LinkText 'B 站主页' -Url 'https://space.bilibili.com/4456176') -Last $false)) | Out-Null
   $rows.Children.Add((New-PetSettingsRow -Title 'DeepSeek 女仆鲸鱼娘二次设计' -Description '社区二创形象' -Control (New-PetLinkValue -Value 'ZipZipPipe' -LinkText 'B 站主页' -Url 'https://space.bilibili.com/4168597') -Last $false)) | Out-Null
   $rows.Children.Add((New-PetSettingsRow -Title '三视图素材来源' -Description '1190fasheqi/dafeiyu-pet · MIT' -Control (New-PetLinkValue -Value '1190fasheqi' -LinkText 'GitHub' -Url 'https://github.com/1190fasheqi/dafeiyu-pet') -Last $false)) | Out-Null
@@ -690,6 +733,12 @@ function Show-PetSettingsWindow {
     $script:PetSettingsChatterKnob = $null
     $script:PetSettingsTrayTrack = $null
     $script:PetSettingsTrayKnob = $null
+    $script:PetSettingsDshStatusTrack = $null
+    $script:PetSettingsDshStatusKnob = $null
+    $script:PetSettingsDshNotifyTrack = $null
+    $script:PetSettingsDshNotifyKnob = $null
+    $script:PetSettingsFullscreenTrack = $null
+    $script:PetSettingsFullscreenKnob = $null
     $script:PetSettingsScaleButtons = @()
     $script:PetSettingsNavItems = @()
     $script:PetSettingsPages = @()
@@ -720,6 +769,9 @@ function Sync-ExternalPetState {
     if ($names -contains 'turnOnDrag') { $script:PetTurnOnDrag = [bool]$state.turnOnDrag }
     if ($names -contains 'chatterEnabled') { $script:PetChatterEnabled = [bool]$state.chatterEnabled }
     if ($names -contains 'trayEnabled') { $script:PetTrayEnabled = [bool]$state.trayEnabled }
+    if ($names -contains 'dshStatusEnabled') { $script:PetDshStatusEnabled = [bool]$state.dshStatusEnabled }
+    if ($names -contains 'dshNotifyEnabled') { $script:PetDshNotifyEnabled = [bool]$state.dshNotifyEnabled }
+    if ($names -contains 'autoHideFullscreen') { $script:PetAutoHideFullscreen = [bool]$state.autoHideFullscreen }
     if ($names -contains 'scale') {
       try {
         $sc = [double]$state.scale

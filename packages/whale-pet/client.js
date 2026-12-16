@@ -23,6 +23,7 @@ window.__ModuleLoader__.load({
       'reset.action': '回到右下角',
       'group.appearance': '外观设置',
       'group.interaction': '互动设置',
+      'group.dsh': 'DSH 联动',
       'scale.title': '尺寸档位',
       'scale.desc': '小 / 中 / 大三档，也可按住 Ctrl 在桌宠上滚动滚轮切换。',
       'scale.small': '小',
@@ -35,6 +36,13 @@ window.__ModuleLoader__.load({
       'chatter.title': '主动碎碎念',
       'chatter.desc': '长时间无操作时偶尔主动冒一句，带冷却时间；关闭后只在你点击、拖动时说话。',
       'interaction.note': '本地台词已扩充：按时段问候、连点回应、拖动、复位都有不同台词；全部内容在本地，不联网、不调用模型。',
+      'dshStatus.title': '工作状态提示',
+      'dshStatus.desc': '在桌宠上显示思考、调用工具、等待批准等实时状态。',
+      'dshNotify.title': '任务提醒',
+      'dshNotify.desc': '任务完成、出错或需要你确认时提醒；点击提醒气泡可回到对应会话。',
+      'fullscreen.title': '全屏时自动隐藏',
+      'fullscreen.desc': '看视频、玩游戏或全屏演示时暂时隐藏桌宠，退出全屏后自动恢复。',
+      'dsh.note': '状态来自本机 DSH 会话事件，不上传、不调用模型。多会话同时运行时气泡会提示会话数量，并跟随当前活跃会话。',
       'upcoming.walk.title': '自动散步',
       'upcoming.walk.desc': '空闲时在屏幕范围内随机走动，可随时关闭。',
       'upcoming.focus.title': '番茄钟与提醒',
@@ -89,6 +97,7 @@ window.__ModuleLoader__.load({
       'reset.action': 'Move there',
       'group.appearance': 'Appearance settings',
       'group.interaction': 'Interaction settings',
+      'group.dsh': 'DSH integration',
       'scale.title': 'Size preset',
       'scale.desc': 'Small, medium, or large; alternatively hold Ctrl and scroll the mouse wheel over the pet.',
       'scale.small': 'Small',
@@ -101,6 +110,13 @@ window.__ModuleLoader__.load({
       'chatter.title': 'Idle chatter',
       'chatter.desc': 'Occasionally says a line when you have been away for a while, with a cooldown. When off, the pet only reacts to your clicks and drags.',
       'interaction.note': 'Local lines are expanded: time-of-day greetings, repeated-click replies, drag and reset reactions all draw from the local library. No network or model calls.',
+      'dshStatus.title': 'Work status bubbles',
+      'dshStatus.desc': 'Shows real-time thinking, tool use, waiting for approval, and other live states on the pet.',
+      'dshNotify.title': 'Task notifications',
+      'dshNotify.desc': 'Notifies you when a task finishes, errors, or needs your confirmation; click a reminder bubble to return to that session.',
+      'fullscreen.title': 'Hide in fullscreen',
+      'fullscreen.desc': 'Temporarily hides the pet while watching video, playing games, or presenting fullscreen, then restores it afterwards.',
+      'dsh.note': 'States come from local DSH session events. Nothing is uploaded and no model is called. With several sessions running, bubbles show how many there are and follow the currently active one.',
       'upcoming.walk.title': 'Automatic walking',
       'upcoming.walk.desc': 'Wanders around inside the screen when idle; can be switched off at any time.',
       'upcoming.focus.title': 'Focus timer and reminders',
@@ -321,7 +337,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'dwp-card' }, h('div', { className: 'dwp-loading' }, t('loading'))))
       }
 
-      const upcoming = ['walk', 'focus', 'quiet', 'dsh', 'notice', 'sessions']
+      const upcoming = ['walk', 'focus', 'quiet']
       const aboutRows = ['role', 'design', 'asset', 'license', 'code']
       const scaleOptions = [
         { value: 0.75, label: t('scale.small') },
@@ -415,6 +431,40 @@ window.__ModuleLoader__.load({
             }),
           })),
         h('p', { className: 'dwp-note' }, t('interaction.note')),
+        h('div', { className: 'dwp-group-label' }, t('group.dsh')),
+        h('div', { className: 'dwp-card' },
+          h(SettingRow, {
+            title: t('dshStatus.title'),
+            desc: t('dshStatus.desc'),
+            control: h(Toggle, {
+              checked: state.dshStatusEnabled !== false,
+              disabled: busy === 'dshStatusEnabled',
+              label: t('dshStatus.title'),
+              onChange: value => { update({ dshStatusEnabled: value }, 'dshStatusEnabled') },
+            }),
+          }),
+          h(SettingRow, {
+            title: t('dshNotify.title'),
+            desc: t('dshNotify.desc'),
+            control: h(Toggle, {
+              checked: state.dshNotifyEnabled !== false,
+              disabled: busy === 'dshNotifyEnabled',
+              label: t('dshNotify.title'),
+              onChange: value => { update({ dshNotifyEnabled: value }, 'dshNotifyEnabled') },
+            }),
+          }),
+          h(SettingRow, {
+            title: t('fullscreen.title'),
+            desc: t('fullscreen.desc'),
+            last: true,
+            control: h(Toggle, {
+              checked: state.autoHideFullscreen !== false,
+              disabled: busy === 'autoHideFullscreen',
+              label: t('fullscreen.title'),
+              onChange: value => { update({ autoHideFullscreen: value }, 'autoHideFullscreen') },
+            }),
+          })),
+        h('p', { className: 'dwp-note' }, t('dsh.note')),
         h('div', { className: 'dwp-group-label' }, t('group.upcoming')),
         h('div', { className: 'dwp-card' },
           ...upcoming.map((key, index) => h(SettingRow, {
@@ -451,6 +501,45 @@ window.__ModuleLoader__.load({
       inject: ['slots', 'locale'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'whale-pet: dictionaries')
+
+        // A click on a DSH reminder bubble writes a short-lived focus request
+        // handled by the Host. Polling stays single-flight and is disposed with
+        // the plugin; the actual session navigation uses the public client
+        // service, never private DOM.
+        ctx.effect(() => {
+          let stopped = false
+          let timer = 0
+          let lastCommandId = ''
+          const poll = async () => {
+            if (stopped) return
+            try {
+              const response = await fetch('/whale-pet/commands', {
+                headers: { accept: 'application/json' },
+                cache: 'no-store',
+              })
+              if (response.ok) {
+                const payload = await response.json()
+                const focus = payload && payload.focus
+                if (focus && typeof focus.id === 'string' && typeof focus.sessionId === 'string'
+                  && focus.id !== lastCommandId && Date.now() - Number(focus.at) < 15000) {
+                  lastCommandId = focus.id
+                  const ui = ctx.get('uiWorkspace')
+                  if (ui && typeof ui.openSession === 'function') {
+                    ui.openSession(focus.sessionId)
+                  }
+                }
+              }
+            } catch {
+              // The Host may be recomposing the plugin; retry on the next tick.
+            }
+            if (!stopped) timer = window.setTimeout(poll, 1500)
+          }
+          poll()
+          return () => {
+            stopped = true
+            window.clearTimeout(timer)
+          }
+        }, 'whale-pet: focus commands')
 
         const navLabel = () => {
           try {

@@ -70,14 +70,32 @@ function Update-PetTrayVisibility {
 function Toggle-PetVisibility {
   if ($null -eq $script:PetWindow) { return }
   if ($script:PetWindow.IsVisible) {
-    Hide-PetSpeech
-    try { $script:PetFrameTimer.Stop() } catch { }
-    $script:PetWindow.Hide()
+    $script:PetUserHidden = $true
+  } elseif ($script:PetUserHidden) {
+    $script:PetUserHidden = $false
+  } elseif ($script:PetFullscreenHidden) {
+    $script:PetUserHidden = $false
+    $script:PetFullscreenHidden = $false
   } else {
+    $script:PetUserHidden = $false
+  }
+  Update-PetVisibility
+}
+
+function Update-PetVisibility {
+  if ($null -eq $script:PetWindow) { return }
+  $shouldShow = (-not $script:PetUserHidden) -and (-not $script:PetFullscreenHidden)
+  if ($shouldShow) {
+    if ($script:PetWindow.IsVisible) { return }
     $script:PetWindow.Show()
     $script:PetWindow.Topmost = $true
     try { $script:PetFrameTimer.Start() } catch { }
     Reset-PetChatterTimer
+  } else {
+    if (-not $script:PetWindow.IsVisible) { return }
+    Hide-PetSpeech
+    try { $script:PetFrameTimer.Stop() } catch { }
+    $script:PetWindow.Hide()
   }
 }
 

@@ -1,9 +1,9 @@
 {
   "name": "@xiehaifeng717-ui/whale-pet",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
-  "description": "A Windows whale-girl desktop pet with idle motion, click bubbles, three-view drag turns, size presets, an expanded local dialogue library, a system tray icon, DSH-style settings, and full attribution.",
+  "description": "A Windows whale-girl desktop pet with idle motion, local dialogue, three views and size presets, a system tray icon, and live DSH session status/reminder bubbles with click-to-return and fullscreen auto-hide.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -18,6 +18,7 @@
   },
   "files": [
     "index.js",
+    "dsh-bridge.js",
     "client.js",
     "cordis.patch.yml",
     "README.md",

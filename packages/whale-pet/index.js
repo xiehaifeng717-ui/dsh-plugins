@@ -1,5 +1,5 @@
 /**
- * Host half of whale-pet 0.4.0.
+ * Host half of whale-pet 0.5.0.
  *
  * Starts the Windows desktop-pet helper and exposes a small same-origin
  * settings API so the DSH-native settings section can share state with it.
@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileS
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createDshBridge } from './dsh-bridge.js'
 
 const POWERSHELL = join(
   process.env.SystemRoot ?? 'C:\\Windows',
@@ -20,10 +21,14 @@ const WINDOW_SCRIPT = fileURLToPath(new URL('./runtime/whale-pet-window.ps1', im
 const FRONT_IMAGE = fileURLToPath(new URL('./assets/character/sprites/正面.png', import.meta.url))
 const DATA_DIR = join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'whale-pet')
 const STATE_PATH = join(DATA_DIR, 'window-state.json')
+const STATUS_PATH = join(DATA_DIR, 'status.json')
+const FOCUS_REQUEST_PATH = join(DATA_DIR, 'focus-request.json')
 const ROUTE_PREFIX = '/whale-pet'
 const SETTINGS_ROUTE = '/settings'
-const STATE_VERSION = 3
+const COMMANDS_ROUTE = '/commands'
+const STATE_VERSION = 4
 const SCALE_VALUES = [0.75, 1, 1.4]
+const DSH_TOGGLE_FIELDS = ['dshStatusEnabled', 'dshNotifyEnabled', 'autoHideFullscreen']
 
 function readRawState() {
   try {
@@ -44,6 +49,9 @@ function normalizedState(raw = readRawState()) {
     turnOnDrag: raw.turnOnDrag !== false,
     chatterEnabled: raw.chatterEnabled !== false,
     trayEnabled: raw.trayEnabled !== false,
+    dshStatusEnabled: raw.dshStatusEnabled !== false,
+    dshNotifyEnabled: raw.dshNotifyEnabled !== false,
+    autoHideFullscreen: raw.autoHideFullscreen !== false,
   }
   if (Number.isFinite(raw.left)) out.left = raw.left
   if (Number.isFinite(raw.top)) out.top = raw.top
@@ -103,6 +111,19 @@ function badRequest(message) {
 export function apply(ctx) {
   // The desktop window helper is a Windows PowerShell/WPF script.
   if (process.platform !== 'win32') return
+  let bridge = null
+
+  ctx.effect(() => {
+    bridge = createDshBridge(ctx, {
+      statusPath: STATUS_PATH,
+      focusRequestPath: FOCUS_REQUEST_PATH,
+    })
+    return () => {
+      const current = bridge
+      bridge = null
+      try { current?.dispose() } catch { /* already disposed */ }
+    }
+  }, 'whale-pet: DSH status bridge')
 
   ctx.effect(() => {
     if (!existsSync(POWERSHELL) || !existsSync(WINDOW_SCRIPT) || !existsSync(FRONT_IMAGE)) {
@@ -118,6 +139,7 @@ export function apply(ctx) {
       '-File', WINDOW_SCRIPT,
       '-ImagePath', FRONT_IMAGE,
       '-StatePath', STATE_PATH,
+      '-StatusPath', STATUS_PATH,
       '-ParentPid', String(process.pid),
     ], { stdio: 'ignore', windowsHide: true })
 
@@ -140,6 +162,16 @@ export function apply(ctx) {
         const url = new URL(String(req.url ?? '/'), 'http://localhost')
         const route = url.pathname.slice(ROUTE_PREFIX.length) || '/'
         try {
+          if (route === COMMANDS_ROUTE) {
+            if (req.method !== 'GET') {
+              res.statusCode = 405
+              res.setHeader('allow', 'GET')
+              res.end()
+              return
+            }
+            sendJson(res, 200, { focus: bridge?.getFocusCommand?.() ?? null })
+            return
+          }
           if (route !== SETTINGS_ROUTE) {
             sendJson(res, 404, { error: 'not-found' })
             return
@@ -160,7 +192,7 @@ export function apply(ctx) {
             throw badRequest('body must be a JSON object')
           }
           for (const key of Object.keys(body)) {
-            if (!['locked', 'idleEnabled', 'scale', 'turnOnDrag', 'chatterEnabled', 'trayEnabled', 'resetPosition'].includes(key)) {
+            if (!['locked', 'idleEnabled', 'scale', 'turnOnDrag', 'chatterEnabled', 'trayEnabled', ...DSH_TOGGLE_FIELDS, 'resetPosition'].includes(key)) {
               throw badRequest(`unknown field: ${key}`)
             }
           }
@@ -170,7 +202,7 @@ export function apply(ctx) {
           if ('idleEnabled' in body && typeof body.idleEnabled !== 'boolean') {
             throw badRequest('idleEnabled must be a boolean')
           }
-          for (const key of ['turnOnDrag', 'chatterEnabled', 'trayEnabled']) {
+          for (const key of ['turnOnDrag', 'chatterEnabled', 'trayEnabled', ...DSH_TOGGLE_FIELDS]) {
             if (key in body && typeof body[key] !== 'boolean') {
               throw badRequest(`${key} must be a boolean`)
             }
@@ -181,7 +213,7 @@ export function apply(ctx) {
           if ('resetPosition' in body && body.resetPosition !== true) {
             throw badRequest('resetPosition must be true when supplied')
           }
-          if (!['locked', 'idleEnabled', 'scale', 'turnOnDrag', 'chatterEnabled', 'trayEnabled', 'resetPosition'].some(key => key in body)) {
+          if (!['locked', 'idleEnabled', 'scale', 'turnOnDrag', 'chatterEnabled', 'trayEnabled', ...DSH_TOGGLE_FIELDS, 'resetPosition'].some(key => key in body)) {
             throw badRequest('no supported setting supplied')
           }
 
@@ -192,6 +224,9 @@ export function apply(ctx) {
           if ('turnOnDrag' in body) raw.turnOnDrag = body.turnOnDrag
           if ('chatterEnabled' in body) raw.chatterEnabled = body.chatterEnabled
           if ('trayEnabled' in body) raw.trayEnabled = body.trayEnabled
+          for (const key of DSH_TOGGLE_FIELDS) {
+            if (key in body) raw[key] = body[key]
+          }
           if (body.resetPosition === true) {
             const previous = Number.isFinite(raw.resetRequest) ? raw.resetRequest : 0
             raw.resetRequest = Math.max(Date.now(), previous + 1)
