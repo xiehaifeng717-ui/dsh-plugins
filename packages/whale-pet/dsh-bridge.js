@@ -65,6 +65,7 @@ export class PetStatusTracker {
         updatedAt: this.now(),
         pendingApprovals: new Map(),
         questionCalls: new Set(),
+        pendingQuestionCount: 0,
         stateBubble: null,
         alert: null,
       }
@@ -155,6 +156,38 @@ export class PetStatusTracker {
     session.updatedAt = this.now()
   }
 
+  /**
+   * Pick the highest-priority waiting reason from the independent approval
+   * and question trackers. Parallel tool calls can produce both at once, and
+   * approvals can settle out of order, so the alert must be derived from what
+   * is still pending rather than from the most recent event alone.
+   */
+  refreshWaitingState(session) {
+    const now = this.now()
+    const approvals = Array.from(session.pendingApprovals.values())
+    const approvalTool = approvals.length ? approvals[approvals.length - 1] : ''
+    const hasQuestion = session.questionCalls.size > 0 || session.pendingQuestionCount > 0
+    const wanted = approvals.length ? 'waiting-approval' : hasQuestion ? 'waiting-question' : ''
+
+    if (wanted) {
+      const sameApproval = wanted === 'waiting-approval' && session.alert?.kind === 'waiting-approval'
+        && session.alert.toolName === approvalTool
+      const sameQuestion = wanted === 'waiting-question' && session.alert?.kind === 'waiting-question'
+      if (!sameApproval && !sameQuestion) {
+        this.setAlert(session, wanted, wanted === 'waiting-approval' ? { toolName: approvalTool } : {})
+      } else {
+        session.updatedAt = now
+      }
+      return
+    }
+
+    if (session.alert && isWaitingAlert(session.alert)) {
+      session.alert = null
+      if (session.running) this.setStateBubble(session, 'thinking', '收到，继续干活…', 'working', now + 3500)
+      else session.updatedAt = now
+    }
+  }
+
   clearAlert(session) {
     if (!session.alert) return
     session.alert = null
@@ -208,7 +241,7 @@ export class PetStatusTracker {
         const callId = String(data.callId ?? '')
         if (name === 'ask_user_question') {
           if (callId) session.questionCalls.add(callId)
-          this.setAlert(session, 'waiting-question')
+          this.refreshWaitingState(session)
           return
         }
         if (!isWaitingAlert(session.alert)) {
@@ -220,6 +253,7 @@ export class PetStatusTracker {
       case 'tool/result': {
         const callId = String(data.message?.toolCallId ?? data.message?.source?.callId ?? '')
         if (callId) session.questionCalls.delete(callId)
+        this.refreshWaitingState(session)
         const failed = data.message?.isError === true || !!data.error
         if (!isWaitingAlert(session.alert)) {
           if (failed) {
@@ -234,17 +268,14 @@ export class PetStatusTracker {
       case 'approval/asked': {
         const approvalId = String(data.id ?? '')
         if (approvalId) session.pendingApprovals.set(approvalId, String(data.toolName ?? ''))
-        this.setAlert(session, 'waiting-approval', { toolName: String(data.toolName ?? '') })
+        this.refreshWaitingState(session)
         return
       }
 
       case 'approval/decided': {
         const approvalId = String(data.id ?? '')
         if (approvalId) session.pendingApprovals.delete(approvalId)
-        if (session.pendingApprovals.size === 0 && session.alert?.kind === 'waiting-approval') {
-          session.alert = null
-          if (session.running) this.setStateBubble(session, 'thinking', '收到，继续干活…', 'working', now + 3500)
-        }
+        this.refreshWaitingState(session)
         return
       }
 
@@ -254,6 +285,7 @@ export class PetStatusTracker {
         session.running = false
         session.questionCalls.clear()
         session.pendingApprovals.clear()
+        session.pendingQuestionCount = 0
         if (wasWaiting) session.alert = null
         session.stateBubble = null
         switch (kind) {
@@ -295,18 +327,8 @@ export class PetStatusTracker {
    */
   setQuestionCount(id, count, title = '') {
     const session = this.ensure(id, title)
-    const pending = (Number.isFinite(count) && count > 0) || session.questionCalls.size > 0
-    if (pending) {
-      if (session.alert?.kind !== 'waiting-question') {
-        this.setAlert(session, 'waiting-question')
-      }
-      return
-    }
-    if (session.alert?.kind === 'waiting-question') {
-      session.alert = null
-      const now = this.now()
-      if (session.running) this.setStateBubble(session, 'thinking', '收到，继续干活…', 'working', now + 3500)
-    }
+    session.pendingQuestionCount = Number.isFinite(count) && count > 0 ? Math.floor(count) : 0
+    this.refreshWaitingState(session)
   }
 
   _prune(session, now) {
@@ -554,7 +576,9 @@ export function createDshBridge(ctx, options) {
         if (!agent || !isTopLevel(agent.session)) continue
         const title = titleOf(agent.session)
         tracker.startAgent(agent.id, { title, status: agent.status })
-        if (agent.status === 'running') syncQuestions(agent.session, agent.id, title)
+        // A timed question can still be alive after the agent's public status
+        // left "running"; restore projection state for every live agent.
+        syncQuestions(agent.session, agent.id, title)
       }
     }
   } catch { /* optional bootstrap */ }
@@ -563,15 +587,19 @@ export function createDshBridge(ctx, options) {
     const content = tracker.getSnapshot()
     const shape = JSON.stringify(content)
     if (shape === lastShape) return
-    lastShape = shape
-    revision += 1
+    const nextRevision = revision + 1
     try {
       atomicWriteJson(statusPath, {
         ...content,
-        revision,
+        revision: nextRevision,
         generatedAt: now(),
       })
-    } catch { /* writing local status is best-effort */ }
+      // Only remember a successful publication. A transient lock/rename
+      // failure should be retried on the next heartbeat instead of silently
+      // marking an unwritten snapshot as delivered.
+      lastShape = shape
+      revision = nextRevision
+    } catch { /* writing local status is best-effort; retry next tick */ }
   }
 
   function pollFocusRequest() {
@@ -583,10 +611,17 @@ export function createDshBridge(ctx, options) {
       const request = JSON.parse(raw)
       const requestId = typeof request?.requestId === 'string' ? request.requestId : ''
       const sessionId = typeof request?.sessionId === 'string' ? request.sessionId : ''
-      if (!requestId || requestId === lastFocusRequestId) return
+      if (!requestId || requestId === lastFocusRequestId) {
+        try { unlinkSync(focusRequestPath) } catch { /* already consumed */ }
+        return
+      }
       const at = Number(request.at)
-      if (!Number.isFinite(at) || Math.abs(now() - at) > 30000) return
-      if (!sessionId || sessionId.length > 200 || /[\s\u0000-\u001f]/.test(sessionId)) return
+      if (!Number.isFinite(at) || Math.abs(now() - at) > 30000
+        || !sessionId || sessionId.length > 200 || /[\s\u0000-\u001f]/.test(sessionId)) {
+        // Stale or malformed requests would otherwise be re-read every 300ms.
+        try { unlinkSync(focusRequestPath) } catch { /* already consumed */ }
+        return
+      }
       lastFocusRequestId = requestId
       focusSeq += 1
       focusCommand = {

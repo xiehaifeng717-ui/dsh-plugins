@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
 
     const zh = {
       'section.title': '大肥鱼桌宠',
-      'section.subtitle': '管理桌宠的基础行为和后续功能入口。',
+      'section.subtitle': '管理桌宠的行为、外观与 DSH 联动。',
       'group.general': '桌宠设置',
       'group.upcoming': '接下来的功能',
       'group.about': '关于与署名',
@@ -42,19 +42,13 @@ window.__ModuleLoader__.load({
       'dshNotify.desc': '任务完成、出错或需要你确认时提醒；点击提醒气泡可回到对应会话。',
       'fullscreen.title': '全屏时自动隐藏',
       'fullscreen.desc': '看视频、玩游戏或全屏演示时暂时隐藏桌宠，退出全屏后自动恢复。',
-      'dsh.note': '状态来自本机 DSH 会话事件，不上传、不调用模型。多会话同时运行时气泡会提示会话数量，并跟随当前活跃会话。',
+      'dsh.note': '状态来自本机 DSH 会话事件，不上传、不调用模型。多会话同时运行时气泡会提示会话数量，并优先显示最近有活动的会话。',
       'upcoming.walk.title': '自动散步',
       'upcoming.walk.desc': '空闲时在屏幕范围内随机走动，可随时关闭。',
       'upcoming.focus.title': '番茄钟与提醒',
       'upcoming.focus.desc': '整点、喝水、专注计时，用气泡和 Q 弹提醒。',
       'upcoming.quiet.title': '勿扰 / 安静时段',
       'upcoming.quiet.desc': '设定时间段内减少主动打扰。',
-      'upcoming.dsh.title': 'DSH 工作状态气泡',
-      'upcoming.dsh.desc': '思考、调用工具、完成、出错时在桌宠头顶显示状态。',
-      'upcoming.notice.title': '任务完成提醒',
-      'upcoming.notice.desc': '任务完成或等待确认时提醒，并可回到对应会话。',
-      'upcoming.sessions.title': '多会话状态',
-      'upcoming.sessions.desc': '跟随当前活跃会话，会话之间互不串扰。',
       'upcoming.badge': '即将推出',
       'about.role.title': '角色原作',
       'about.role.desc': '「溟月」/ 鲸鱼娘',
@@ -81,7 +75,7 @@ window.__ModuleLoader__.load({
 
     const en = {
       'section.title': 'Whale pet',
-      'section.subtitle': 'Manage the pet’s basic behavior and open the door to upcoming features.',
+      'section.subtitle': 'Manage the pet’s behavior, appearance, and DSH integration.',
       'group.general': 'Pet settings',
       'group.upcoming': 'Coming next',
       'group.about': 'About and credits',
@@ -116,19 +110,13 @@ window.__ModuleLoader__.load({
       'dshNotify.desc': 'Notifies you when a task finishes, errors, or needs your confirmation; click a reminder bubble to return to that session.',
       'fullscreen.title': 'Hide in fullscreen',
       'fullscreen.desc': 'Temporarily hides the pet while watching video, playing games, or presenting fullscreen, then restores it afterwards.',
-      'dsh.note': 'States come from local DSH session events. Nothing is uploaded and no model is called. With several sessions running, bubbles show how many there are and follow the currently active one.',
+      'dsh.note': 'States come from local DSH session events. Nothing is uploaded and no model is called. With several sessions running, bubbles show how many there are and prioritize the most recently active session.',
       'upcoming.walk.title': 'Automatic walking',
       'upcoming.walk.desc': 'Wanders around inside the screen when idle; can be switched off at any time.',
       'upcoming.focus.title': 'Focus timer and reminders',
       'upcoming.focus.desc': 'Hourly chimes, water reminders, and a focus timer delivered with bubbles and a bounce.',
       'upcoming.quiet.title': 'Quiet hours',
       'upcoming.quiet.desc': 'Reduces proactive interruptions during a chosen time window.',
-      'upcoming.dsh.title': 'DSH work-status bubble',
-      'upcoming.dsh.desc': 'Shows thinking, tool use, completion, and error states above the pet.',
-      'upcoming.notice.title': 'Task notifications',
-      'upcoming.notice.desc': 'Alerts you when a task finishes or needs confirmation, and can jump back to that session.',
-      'upcoming.sessions.title': 'Multi-session awareness',
-      'upcoming.sessions.desc': 'Follows the active session without mixing state between sessions.',
       'upcoming.badge': 'Coming soon',
       'about.role.title': 'Original character',
       'about.role.desc': '“Mingyue” / whale girl',
@@ -252,39 +240,72 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = React.useState('')
       const [copied, setCopied] = React.useState(false)
       const alive = React.useRef(true)
+      const busyRef = React.useRef(false)
+      const loadAbort = React.useRef(null)
 
       const load = React.useCallback(async () => {
+        if (busyRef.current) return
+        const controller = new AbortController()
+        loadAbort.current = controller
+        const timeout = window.setTimeout(() => controller.abort(), 8000)
         try {
-          const response = await fetch('/whale-pet/settings', { headers: { accept: 'application/json' } })
+          const response = await fetch('/whale-pet/settings', {
+            headers: { accept: 'application/json' },
+            signal: controller.signal,
+          })
           if (!response.ok) throw new Error('HTTP ' + response.status)
           const next = await response.json()
-          if (alive.current) {
+          if (alive.current && !busyRef.current && loadAbort.current === controller) {
             setState(next)
             setError('')
           }
         } catch (err) {
-          if (alive.current) setError(t('load.failed'))
+          if (alive.current && !busyRef.current && loadAbort.current === controller) setError(t('load.failed'))
+        } finally {
+          window.clearTimeout(timeout)
+          if (loadAbort.current === controller) loadAbort.current = null
         }
       }, [t])
 
       React.useEffect(() => {
+        let stopped = false
+        let timer = 0
         alive.current = true
-        load()
-        const timer = window.setInterval(load, 1500)
+        const tick = async () => {
+          if (stopped) return
+          await load()
+          if (!stopped) timer = window.setTimeout(tick, 1500)
+        }
+        tick()
         return () => {
+          stopped = true
           alive.current = false
-          window.clearInterval(timer)
+          window.clearTimeout(timer)
+          const controller = loadAbort.current
+          loadAbort.current = null
+          if (controller) {
+            try { controller.abort() } catch (err) { /* already aborted */ }
+          }
         }
       }, [load])
 
       const update = async (patch, name) => {
+        if (busyRef.current) return
+        busyRef.current = true
+        if (loadAbort.current) {
+          try { loadAbort.current.abort() } catch (err) { /* already aborted */ }
+          loadAbort.current = null
+        }
         setBusy(name)
         setError('')
+        const controller = new AbortController()
+        const timeout = window.setTimeout(() => controller.abort(), 15000)
         try {
           const response = await fetch('/whale-pet/settings', {
             method: 'POST',
             headers: { 'content-type': 'application/json', accept: 'application/json' },
             body: JSON.stringify(patch),
+            signal: controller.signal,
           })
           if (!response.ok) throw new Error('HTTP ' + response.status)
           const next = await response.json()
@@ -292,6 +313,8 @@ window.__ModuleLoader__.load({
         } catch (err) {
           if (alive.current) setError(t('save.failed'))
         } finally {
+          window.clearTimeout(timeout)
+          busyRef.current = false
           if (alive.current) setBusy('')
         }
       }
@@ -357,7 +380,7 @@ window.__ModuleLoader__.load({
             desc: t('idle.desc'),
             control: h(Toggle, {
               checked: !!state.idleEnabled,
-              disabled: busy === 'idleEnabled',
+              disabled: !!busy,
               label: t('idle.title'),
               onChange: value => { update({ idleEnabled: value }, 'idleEnabled') },
             }),
@@ -367,7 +390,7 @@ window.__ModuleLoader__.load({
             desc: t('lock.desc'),
             control: h(Toggle, {
               checked: !!state.locked,
-              disabled: busy === 'locked',
+              disabled: !!busy,
               label: t('lock.title'),
               onChange: value => { update({ locked: value }, 'locked') },
             }),
@@ -377,7 +400,7 @@ window.__ModuleLoader__.load({
             desc: t('tray.desc'),
             control: h(Toggle, {
               checked: state.trayEnabled !== false,
-              disabled: busy === 'trayEnabled',
+              disabled: !!busy,
               label: t('tray.title'),
               onChange: value => { update({ trayEnabled: value }, 'trayEnabled') },
             }),
@@ -389,7 +412,7 @@ window.__ModuleLoader__.load({
             control: h('button', {
               type: 'button',
               className: 'dwp-button',
-              disabled: busy === 'reset',
+              disabled: !!busy,
               onClick: () => { update({ resetPosition: true }, 'reset') },
             }, t('reset.action')),
           })),
@@ -402,7 +425,7 @@ window.__ModuleLoader__.load({
               label: t('scale.title'),
               options: scaleOptions,
               value: Number(state.scale) || 1,
-              disabled: busy === 'scale',
+              disabled: !!busy,
               onChange: value => { update({ scale: value }, 'scale') },
             }),
           }),
@@ -412,7 +435,7 @@ window.__ModuleLoader__.load({
             last: true,
             control: h(Toggle, {
               checked: state.turnOnDrag !== false,
-              disabled: busy === 'turnOnDrag',
+              disabled: !!busy,
               label: t('turn.title'),
               onChange: value => { update({ turnOnDrag: value }, 'turnOnDrag') },
             }),
@@ -425,7 +448,7 @@ window.__ModuleLoader__.load({
             last: true,
             control: h(Toggle, {
               checked: state.chatterEnabled !== false,
-              disabled: busy === 'chatterEnabled',
+              disabled: !!busy,
               label: t('chatter.title'),
               onChange: value => { update({ chatterEnabled: value }, 'chatterEnabled') },
             }),
@@ -438,7 +461,7 @@ window.__ModuleLoader__.load({
             desc: t('dshStatus.desc'),
             control: h(Toggle, {
               checked: state.dshStatusEnabled !== false,
-              disabled: busy === 'dshStatusEnabled',
+              disabled: !!busy,
               label: t('dshStatus.title'),
               onChange: value => { update({ dshStatusEnabled: value }, 'dshStatusEnabled') },
             }),
@@ -448,7 +471,7 @@ window.__ModuleLoader__.load({
             desc: t('dshNotify.desc'),
             control: h(Toggle, {
               checked: state.dshNotifyEnabled !== false,
-              disabled: busy === 'dshNotifyEnabled',
+              disabled: !!busy,
               label: t('dshNotify.title'),
               onChange: value => { update({ dshNotifyEnabled: value }, 'dshNotifyEnabled') },
             }),
@@ -459,7 +482,7 @@ window.__ModuleLoader__.load({
             last: true,
             control: h(Toggle, {
               checked: state.autoHideFullscreen !== false,
-              disabled: busy === 'autoHideFullscreen',
+              disabled: !!busy,
               label: t('fullscreen.title'),
               onChange: value => { update({ autoHideFullscreen: value }, 'autoHideFullscreen') },
             }),
@@ -509,35 +532,48 @@ window.__ModuleLoader__.load({
         ctx.effect(() => {
           let stopped = false
           let timer = 0
+          let activeController = null
           let lastCommandId = ''
           const poll = async () => {
             if (stopped) return
+            const controller = new AbortController()
+            activeController = controller
+            const timeout = window.setTimeout(() => controller.abort(), 8000)
             try {
               const response = await fetch('/whale-pet/commands', {
                 headers: { accept: 'application/json' },
                 cache: 'no-store',
+                signal: controller.signal,
               })
-              if (response.ok) {
+              if (response.ok && !stopped) {
                 const payload = await response.json()
                 const focus = payload && payload.focus
+                const age = focus ? Date.now() - Number(focus.at) : -1
                 if (focus && typeof focus.id === 'string' && typeof focus.sessionId === 'string'
-                  && focus.id !== lastCommandId && Date.now() - Number(focus.at) < 15000) {
-                  lastCommandId = focus.id
+                  && focus.id !== lastCommandId && Number.isFinite(age) && age >= 0 && age < 15000) {
                   const ui = ctx.get('uiWorkspace')
                   if (ui && typeof ui.openSession === 'function') {
+                    lastCommandId = focus.id
                     ui.openSession(focus.sessionId)
                   }
                 }
               }
             } catch {
               // The Host may be recomposing the plugin; retry on the next tick.
+            } finally {
+              window.clearTimeout(timeout)
+              if (activeController === controller) activeController = null
+              if (!stopped) timer = window.setTimeout(poll, 1500)
             }
-            if (!stopped) timer = window.setTimeout(poll, 1500)
           }
           poll()
           return () => {
             stopped = true
             window.clearTimeout(timer)
+            if (activeController) {
+              try { activeController.abort() } catch (err) { /* already aborted */ }
+              activeController = null
+            }
           }
         }, 'whale-pet: focus commands')
 

@@ -7,6 +7,7 @@ $script:PetTrayIcon = $null
 $script:PetTrayMenu = $null
 $script:PetTrayBitmap = $null
 $script:PetTrayHicon = [IntPtr]::Zero
+$script:PetTraySmallIcon = $null
 
 function Initialize-PetTray {
   if ($null -ne $script:PetTrayIcon) { return }
@@ -24,6 +25,7 @@ function Initialize-PetTray {
 
     $notify = New-Object System.Windows.Forms.NotifyIcon
     $notify.Icon = $icon
+    $script:PetTraySmallIcon = $icon
     $notify.Text = '大肥鱼桌宠'
     $notify.Visible = $false
 
@@ -91,8 +93,10 @@ function Update-PetVisibility {
     $script:PetWindow.Topmost = $true
     try { $script:PetFrameTimer.Start() } catch { }
     Reset-PetChatterTimer
+    try { Update-PetDshPresentation } catch { }
   } else {
     if (-not $script:PetWindow.IsVisible) { return }
+    $script:PetDshShownKey = ''
     Hide-PetSpeech
     try { $script:PetFrameTimer.Stop() } catch { }
     $script:PetWindow.Hide()
@@ -114,5 +118,13 @@ function Close-PetTray {
   if ($null -ne $script:PetTrayBitmap) {
     try { $script:PetTrayBitmap.Dispose() } catch { }
     $script:PetTrayBitmap = $null
+  }
+  if ($null -ne $script:PetTraySmallIcon) {
+    try { $script:PetTraySmallIcon.Dispose() } catch { }
+    $script:PetTraySmallIcon = $null
+  }
+  if ($script:PetTrayHicon -ne [IntPtr]::Zero) {
+    try { [void][WhalePetNative]::DestroyIcon($script:PetTrayHicon) } catch { }
+    $script:PetTrayHicon = [IntPtr]::Zero
   }
 }

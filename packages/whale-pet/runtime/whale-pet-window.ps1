@@ -37,6 +37,9 @@ public static class WhalePetNative {
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int command);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr hIcon);
   public static void MakeClickThrough(IntPtr hwnd) {
     long ex = GetWindowLongPtr(hwnd, -20).ToInt64();
     ex |= 0x20 | 0x80 | 0x08000000; // WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
@@ -129,6 +132,7 @@ if (-not [string]::IsNullOrWhiteSpace($StatePath)) {
 }
 $script:PetUserHidden = $false
 $script:PetFullscreenHidden = $false
+$script:PetInSaveState = $false
 
 function New-PetBrush {
   param([byte]$A, [byte]$R, [byte]$G, [byte]$B)
@@ -240,30 +244,48 @@ $window.Content = $rootGrid
 $script:PetWindow = $window
 $script:PetImage = $image
 
-# Bounds are kept in WPF device-independent pixels, the same unit as Window.Left/Top.
-# Single monitor: stay inside the working area so the taskbar cannot cover any part.
-# Multiple monitors: the whole virtual desktop is the boundary.
-$workArea = [System.Windows.SystemParameters]::WorkArea
-$virtualLeft = [System.Windows.SystemParameters]::VirtualScreenLeft
-$virtualTop = [System.Windows.SystemParameters]::VirtualScreenTop
-$virtualWidth = [System.Windows.SystemParameters]::VirtualScreenWidth
-$virtualHeight = [System.Windows.SystemParameters]::VirtualScreenHeight
-$primaryWidth = [System.Windows.SystemParameters]::PrimaryScreenWidth
-$primaryHeight = [System.Windows.SystemParameters]::PrimaryScreenHeight
+# Bounds are WPF device-independent pixels, matching Window.Left/Top. They are
+# refreshed on demand (and once per fullscreen heartbeat) so monitor removal,
+# resolution changes, taskbar changes, or DPI moves cannot leave a saved
+# position unreachable off-screen.
+$script:PetWorkAreaLeft = 0.0
+$script:PetWorkAreaTop = 0.0
+$script:PetWorkAreaWidth = 0.0
+$script:PetWorkAreaHeight = 0.0
+$script:PetBoundLeft = 0.0
+$script:PetBoundTop = 0.0
+$script:PetBoundRight = 0.0
+$script:PetBoundBottom = 0.0
 
-$script:PetBoundLeft = [double]$workArea.Left
-$script:PetBoundTop = [double]$workArea.Top
-$script:PetBoundRight = [double]$workArea.Right
-$script:PetBoundBottom = [double]$workArea.Bottom
-if ($virtualWidth -ne $primaryWidth -or $virtualHeight -ne $primaryHeight) {
-  $script:PetBoundLeft = [double]$virtualLeft
-  $script:PetBoundTop = [double]$virtualTop
-  $script:PetBoundRight = [double]($virtualLeft + $virtualWidth)
-  $script:PetBoundBottom = [double]($virtualTop + $virtualHeight)
+function Update-PetBounds {
+  $work = [System.Windows.SystemParameters]::WorkArea
+  $virtualLeft = [double][System.Windows.SystemParameters]::VirtualScreenLeft
+  $virtualTop = [double][System.Windows.SystemParameters]::VirtualScreenTop
+  $virtualWidth = [double][System.Windows.SystemParameters]::VirtualScreenWidth
+  $virtualHeight = [double][System.Windows.SystemParameters]::VirtualScreenHeight
+  $primaryWidth = [double][System.Windows.SystemParameters]::PrimaryScreenWidth
+  $primaryHeight = [double][System.Windows.SystemParameters]::PrimaryScreenHeight
+  $script:PetWorkAreaLeft = [double]$work.Left
+  $script:PetWorkAreaTop = [double]$work.Top
+  $script:PetWorkAreaWidth = [double]$work.Width
+  $script:PetWorkAreaHeight = [double]$work.Height
+  if ($virtualWidth -ne $primaryWidth -or $virtualHeight -ne $primaryHeight) {
+    $script:PetBoundLeft = $virtualLeft
+    $script:PetBoundTop = $virtualTop
+    $script:PetBoundRight = $virtualLeft + $virtualWidth
+    $script:PetBoundBottom = $virtualTop + $virtualHeight
+  } else {
+    $script:PetBoundLeft = [double]$work.Left
+    $script:PetBoundTop = [double]$work.Top
+    $script:PetBoundRight = [double]$work.Right
+    $script:PetBoundBottom = [double]$work.Bottom
+  }
 }
+Update-PetBounds
 
 function Set-PetWindowPosition {
   param([double]$Left, [double]$Top)
+  Update-PetBounds
 
   # Leave a couple of DIPs of headroom at the right/bottom edge so DPI
   # rounding of the physical window rectangle can never leave a 1px sliver
@@ -282,8 +304,11 @@ function Set-PetWindowPosition {
 
 function Reset-PetWindowPosition {
   # Keep the visible illustration at the same visual margin as the old window.
-  $defaultLeft = [double]$workArea.Right - $script:PetImageWidth - 24 - $script:PetWindowPad
-  $defaultTop = [double]$workArea.Bottom - $script:PetImageHeight - 96 - $script:PetWindowPad
+  Update-PetBounds
+  $workRight = $script:PetWorkAreaLeft + $script:PetWorkAreaWidth
+  $workBottom = $script:PetWorkAreaTop + $script:PetWorkAreaHeight
+  $defaultLeft = $workRight - $script:PetImageWidth - 24 - $script:PetWindowPad
+  $defaultTop = $workBottom - $script:PetImageHeight - 96 - $script:PetWindowPad
   Set-PetWindowPosition -Left $defaultLeft -Top $defaultTop
 }
 
@@ -367,7 +392,14 @@ function Load-PetState {
 
 function Save-PetState {
   if ([string]::IsNullOrWhiteSpace($script:PetStatePath)) { return }
+  if ($script:PetInSaveState) { return }
+  $script:PetInSaveState = $true
   try {
+    # Pick up a pending Host-side change (for example resetRequest or scale)
+    # before replacing the shared state file with our in-memory snapshot.
+    # Without this read-before-write, a drag/toggle that lands inside the
+    # 400ms sync window could silently erase a setting written by DSH.
+    try { [void](Sync-ExternalPetState -FromSave) } catch { }
     $dir = Split-Path -Parent $script:PetStatePath
     if (-not [string]::IsNullOrEmpty($dir) -and -not (Test-Path -LiteralPath $dir)) {
       New-Item -ItemType Directory -Path $dir -Force | Out-Null
@@ -392,6 +424,7 @@ function Save-PetState {
     Move-Item -LiteralPath $tmp -Destination $script:PetStatePath -Force
     $script:PetLastStateText = $json
   } catch { }
+  finally { $script:PetInSaveState = $false }
 }
 
 Load-PetState
@@ -565,7 +598,15 @@ $bubbleWindow.Add_MouseLeftButtonUp({
       if ($null -ne $candidate) { $dshWindow = $candidate.MainWindowHandle }
     }
     if ($dshWindow -ne [IntPtr]::Zero) {
-      [void][WhalePetNative]::ShowWindow($dshWindow, 9)
+      # SW_RESTORE also un-maximizes a normal maximized window. Only restore
+      # when minimized; otherwise preserve the existing maximized state.
+      if ([WhalePetNative]::IsIconic($dshWindow)) {
+        [void][WhalePetNative]::ShowWindow($dshWindow, 9)
+      } elseif ([WhalePetNative]::IsZoomed($dshWindow)) {
+        [void][WhalePetNative]::ShowWindow($dshWindow, 3)
+      } else {
+        [void][WhalePetNative]::ShowWindow($dshWindow, 5)
+      }
       [void][WhalePetNative]::SetForegroundWindow($dshWindow)
     }
   } catch { }
@@ -608,6 +649,7 @@ function Hide-PetSpeech {
 }
 
 function Position-PetSpeech {
+  Update-PetBounds
   $bubbleWindow = $script:PetBubbleWindow
   $bubbleWindow.UpdateLayout()
   $bw = $bubbleWindow.ActualWidth
@@ -670,6 +712,16 @@ function Show-PetSpeech {
 }
 
 function Update-PetDshPresentation {
+  # Never show a DSH bubble while the pet itself is deliberately hidden:
+  # fullscreen apps must not be covered by a reminder, and tray-hidden means
+  # the whole pet (including its bubbles) stays quiet.
+  if ($script:PetUserHidden -or $script:PetFullscreenHidden -or -not $script:PetWindow.IsVisible) {
+    if ($script:PetBubbleSource -eq 'dsh') { Hide-PetSpeech }
+    return
+  }
+  # A local click/drag/chat bubble has priority until it expires; Host
+  # snapshots are retained and re-evaluated by Update-PetDshAfterLocalBubble.
+  if ($script:PetBubbleSource -eq 'pet' -and $script:PetBubbleWindow.IsVisible) { return }
   $item = $null
   $snapshot = $script:PetDshStatusSnapshot
   if ($null -ne $snapshot) {
@@ -685,11 +737,18 @@ function Update-PetDshPresentation {
     return
   }
   $key = [string]$item.key
-  if ($key -eq $script:PetDshShownKey -and $script:PetBubbleSource -eq 'dsh') { return }
+  if ($key -eq $script:PetDshShownKey) { return }
   $ttlMs = 0.0
   try { $ttlMs = [double]$item.ttlMs } catch { $ttlMs = 0.0 }
   $script:PetDshShownKey = $key
   Show-PetSpeech -Text ([string]$item.text) -Source 'dsh' -Tone ([string]$item.tone) -TtlSeconds ($ttlMs / 1000.0) -Clickable ([bool]$item.clickable) -SessionId ([string]$item.sessionId)
+}
+
+function Update-PetDshAfterLocalBubble {
+  if ($script:PetPressed -or $null -ne $script:PetMenuWindow -or $null -ne $script:PetSettingsWindow) { return }
+  if ($script:PetUserHidden -or $script:PetFullscreenHidden -or -not $script:PetWindow.IsVisible) { return }
+  if ($script:PetBubbleWindow.IsVisible -and $script:PetBubbleSource -ne 'dsh') { return }
+  Update-PetDshPresentation
 }
 
 function Sync-PetDshStatus {
@@ -712,6 +771,12 @@ function Sync-PetDshStatus {
 }
 
 function Sync-PetFullscreenState {
+  try {
+    Update-PetBounds
+    if (-not $script:PetPressed) {
+      Set-PetWindowPosition -Left $script:PetWindow.Left -Top $script:PetWindow.Top
+    }
+  } catch { }
   $fullscreen = $false
   if ($script:PetAutoHideFullscreen) {
     try { $fullscreen = [WhalePetNative]::IsForegroundFullscreen($PID) } catch { $fullscreen = $false }
@@ -987,7 +1052,11 @@ function New-PetMenuWindow {
 
 function Show-PetMenu {
   param([double]$CursorX, [double]$CursorY)
+  Update-PetBounds
   Close-PetMenu
+  # Opening the menu hides any bubble. Clear the DSH presentation key so the
+  # latest reminder/state can come back when the menu is dismissed.
+  $script:PetDshShownKey = ''
   Hide-PetSpeech
 
   $menuWindow = New-PetMenuWindow
@@ -1011,11 +1080,15 @@ function Show-PetMenu {
   $menuWindow.Top = $top
   $menuWindow.Opacity = 1
 
-  $menuWindow.Add_Deactivated({ Close-PetMenu })
+  $menuWindow.Add_Deactivated({
+    Close-PetMenu
+    Update-PetDshAfterLocalBubble
+  })
   $menuWindow.Add_PreviewKeyDown({
     param($sender, $eventArgs)
     if ($eventArgs.Key -eq [System.Windows.Input.Key]::Escape) {
       Close-PetMenu
+      Update-PetDshAfterLocalBubble
       $eventArgs.Handled = $true
     }
   })
@@ -1028,6 +1101,7 @@ $window.Add_MouseRightButtonUp({
     $script:PetSingleClickTimer.Stop()
     $script:PetSecondClickPending = $false
   }
+  Reset-PetChatterTimer
   $point = $_.GetPosition($script:PetWindow)
   $cursorLeft = $script:PetWindow.Left + $point.X
   $cursorTop = $script:PetWindow.Top + $point.Y
@@ -1082,6 +1156,7 @@ $image.Add_MouseLeftButtonDown({
     $script:PetSecondClickPending = $false
   }
   $script:PetDragging = (-not $script:PetLocked)
+  $script:PetDshShownKey = ''
   Hide-PetSpeech
   Reset-PetChatterTimer
   $null = $script:PetWindow.CaptureMouse()
@@ -1209,7 +1284,11 @@ $script:PetFrameTimer.Add_Tick({
   $script:PetTranslateTransform.Y = $lift
 
   if ($script:PetBubbleWindow.IsVisible -and $t -gt $script:PetBubbleUntil) {
+    $wasSource = $script:PetBubbleSource
     Hide-PetSpeech
+    if ($wasSource -eq 'pet') {
+      try { Update-PetDshAfterLocalBubble } catch { }
+    }
   }
 
   if ($script:PetChatterEnabled -and $t -gt $script:PetNextChatterAt -and $script:PetWindow.IsVisible -and -not $script:PetPressed -and $null -eq $script:PetMenuWindow -and $null -eq $script:PetSettingsWindow -and -not $script:PetBubbleWindow.IsVisible) {

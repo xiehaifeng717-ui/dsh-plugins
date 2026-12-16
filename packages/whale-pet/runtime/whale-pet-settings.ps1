@@ -419,12 +419,20 @@ function Close-PetSettingsWindow {
   if ($null -ne $settings) {
     try { $settings.Close() } catch { }
     try { Reset-PetChatterTimer } catch { }
+    try { Update-PetDshAfterLocalBubble } catch { }
   }
 }
 
 function Show-PetSettingsWindow {
   param([int]$PageIndex = 0)
+  Update-PetBounds
   if ($null -ne $script:PetSettingsWindow) {
+    try {
+      $script:PetSettingsWindow.Left = $script:PetWorkAreaLeft
+      $script:PetSettingsWindow.Top = $script:PetWorkAreaTop
+      $script:PetSettingsWindow.Width = $script:PetWorkAreaWidth
+      $script:PetSettingsWindow.Height = $script:PetWorkAreaHeight
+    } catch { }
     try { $script:PetSettingsWindow.Activate() } catch { }
     try { Show-PetSettingsPage -Index $PageIndex } catch { }
     return
@@ -439,16 +447,18 @@ function Show-PetSettingsWindow {
   $settingsWindow.ShowInTaskbar = $false
   $settingsWindow.ResizeMode = [System.Windows.ResizeMode]::NoResize
   $settingsWindow.WindowStartupLocation = [System.Windows.WindowStartupLocation]::Manual
-  $settingsWindow.Left = [double]$workArea.Left
-  $settingsWindow.Top = [double]$workArea.Top
-  $settingsWindow.Width = [double]$workArea.Width
-  $settingsWindow.Height = [double]$workArea.Height
+  $settingsWindow.Left = $script:PetWorkAreaLeft
+  $settingsWindow.Top = $script:PetWorkAreaTop
+  $settingsWindow.Width = $script:PetWorkAreaWidth
+  $settingsWindow.Height = $script:PetWorkAreaHeight
   $settingsWindow.UseLayoutRounding = $true
   $script:PetSettingsWindow = $settingsWindow
 
   $panel = New-Object System.Windows.Controls.Border
-  $panel.Width = 820
-  $panel.Height = 640
+  # Fit the modal into small/high-DPI work areas instead of letting fixed
+  # 820x640 dimensions push the header and close button off-screen.
+  $panel.Width = [math]::Min(820.0, [math]::Max(360.0, ($script:PetWorkAreaWidth - 24.0)))
+  $panel.Height = [math]::Min(640.0, [math]::Max(240.0, ($script:PetWorkAreaHeight - 24.0)))
   $panel.CornerRadius = [System.Windows.CornerRadius]::new(24)
   $panel.Background = $script:PetSettingsPanelBrush
   $panel.BorderBrush = $script:PetSettingsCardBorderBrush
@@ -677,13 +687,13 @@ function Show-PetSettingsWindow {
     if ($null -ne $eventArgs) { $eventArgs.Handled = $true }
   })
   $rows.Children.Add((New-PetSettingsRow -Title '全屏时自动隐藏' -Description '看视频、玩游戏或全屏演示时暂时隐藏桌宠，退出全屏后自动恢复。' -Control $fullscreenToggle.Track -Last $true)) | Out-Null
-  Add-PetSettingsNote -Page $pageDsh -Text '状态来自本机 DSH 会话事件，不上传、不调用模型。多会话同时运行时气泡会提示会话数量，并跟随当前活跃会话。'
+  Add-PetSettingsNote -Page $pageDsh -Text '状态来自本机 DSH 会话事件，不上传、不调用模型。多会话同时运行时气泡会提示会话数量，并优先显示最近有活动的会话。'
   $contentHost.Children.Add($pageDsh) | Out-Null
   $script:PetSettingsPages += $pageDsh
 
   # ----- About and attribution -----
   $pageAbout = New-PetSettingsPage -Title '关于与署名'
-  $rows = Add-PetSettingsGroup -Page $pageAbout -Label '大肥鱼桌宠 · whale-pet 0.5.0'
+  $rows = Add-PetSettingsGroup -Page $pageAbout -Label '大肥鱼桌宠 · whale-pet 0.5.1'
   $rows.Children.Add((New-PetSettingsRow -Title '角色原作' -Description '「溟月」/ 鲸鱼娘' -Control (New-PetLinkValue -Value '上善无形' -LinkText 'B 站主页' -Url 'https://space.bilibili.com/4456176') -Last $false)) | Out-Null
   $rows.Children.Add((New-PetSettingsRow -Title 'DeepSeek 女仆鲸鱼娘二次设计' -Description '社区二创形象' -Control (New-PetLinkValue -Value 'ZipZipPipe' -LinkText 'B 站主页' -Url 'https://space.bilibili.com/4168597') -Last $false)) | Out-Null
   $rows.Children.Add((New-PetSettingsRow -Title '三视图素材来源' -Description '1190fasheqi/dafeiyu-pet · MIT' -Control (New-PetLinkValue -Value '1190fasheqi' -LinkText 'GitHub' -Url 'https://github.com/1190fasheqi/dafeiyu-pet') -Last $false)) | Out-Null
@@ -700,8 +710,9 @@ function Show-PetSettingsWindow {
       '形象许可：CC BY-NC-SA 4.0（署名、非商业、相同方式共享）',
       '非官方同人作品，与 DeepSeek 无关联。'
     ) -join "`r`n"
-    try { [System.Windows.Clipboard]::SetText($creditText) } catch { }
-    if ($null -ne $sender -and $null -ne $sender.Child) { $sender.Child.Text = '已复制署名' }
+    $copied = $false
+    try { [System.Windows.Clipboard]::SetText($creditText); $copied = $true } catch { }
+    if ($copied -and $null -ne $sender -and $null -ne $sender.Child) { $sender.Child.Text = '已复制署名' }
     if ($null -ne $eventArgs) { $eventArgs.Handled = $true }
   })
   $aboutActions = New-Object System.Windows.Controls.StackPanel
@@ -753,33 +764,60 @@ function Show-PetSettingsWindow {
   $null = $settingsWindow.Focus()
 }
 
-function Sync-ExternalPetState {
-  if ([string]::IsNullOrWhiteSpace($script:PetStatePath)) { return }
+function Test-PetStateFieldChanged {
+  param($Baseline, $Current, [string]$Name)
+  if ($null -eq $Current) { return $false }
+  $currentNames = $Current.PSObject.Properties.Name
+  if ($currentNames -notcontains $Name) { return $false }
+  if ($null -eq $Baseline) { return $true }
+  $baselineNames = $Baseline.PSObject.Properties.Name
+  if ($baselineNames -notcontains $Name) { return $true }
+  $before = $Baseline.$Name
+  $after = $Current.$Name
   try {
-    if (-not (Test-Path -LiteralPath $script:PetStatePath)) { return }
+    return [math]::Abs([double]$before - [double]$after) -gt 0.00001
+  } catch {
+    return ([string]$before -ne [string]$after)
+  }
+}
+
+function Sync-ExternalPetState {
+  param([switch]$FromSave)
+  if ([string]::IsNullOrWhiteSpace($script:PetStatePath)) { return $false }
+  $needsSave = $false
+  try {
+    if (-not (Test-Path -LiteralPath $script:PetStatePath)) { return $false }
     $raw = [System.IO.File]::ReadAllText($script:PetStatePath, [System.Text.Encoding]::UTF8)
-    if ([string]::IsNullOrWhiteSpace($raw)) { return }
-    if ($raw -eq $script:PetLastStateText) { return }
+    if ([string]::IsNullOrWhiteSpace($raw)) { return $false }
+    if ($raw -eq $script:PetLastStateText) { return $false }
     $state = $raw | ConvertFrom-Json
-    if ($null -eq $state) { return }
+    if ($null -eq $state) { return $false }
+    $baseline = $null
+    if (-not [string]::IsNullOrWhiteSpace($script:PetLastStateText)) {
+      try { $baseline = $script:PetLastStateText | ConvertFrom-Json } catch { $baseline = $null }
+    }
     $names = $state.PSObject.Properties.Name
     $script:PetLastStateText = $raw
-    if ($names -contains 'locked') { $script:PetLocked = [bool]$state.locked }
-    if ($names -contains 'idleEnabled') { $script:PetIdleEnabled = [bool]$state.idleEnabled }
-    if ($names -contains 'turnOnDrag') { $script:PetTurnOnDrag = [bool]$state.turnOnDrag }
-    if ($names -contains 'chatterEnabled') { $script:PetChatterEnabled = [bool]$state.chatterEnabled }
-    if ($names -contains 'trayEnabled') { $script:PetTrayEnabled = [bool]$state.trayEnabled }
-    if ($names -contains 'dshStatusEnabled') { $script:PetDshStatusEnabled = [bool]$state.dshStatusEnabled }
-    if ($names -contains 'dshNotifyEnabled') { $script:PetDshNotifyEnabled = [bool]$state.dshNotifyEnabled }
-    if ($names -contains 'autoHideFullscreen') { $script:PetAutoHideFullscreen = [bool]$state.autoHideFullscreen }
-    if ($names -contains 'scale') {
+    # Only apply fields whose disk value changed since our last read. This is
+    # a tiny three-way merge: a local helper change that has not been saved
+    # yet must survive an unrelated Host-side change (and vice versa).
+    if (Test-PetStateFieldChanged -Baseline $baseline -Current $state -Name 'locked') { $script:PetLocked = [bool]$state.locked }
+    if (Test-PetStateFieldChanged -Baseline $baseline -Current $state -Name 'idleEnabled') { $script:PetIdleEnabled = [bool]$state.idleEnabled }
+    if (Test-PetStateFieldChanged -Baseline $baseline -Current $state -Name 'turnOnDrag') { $script:PetTurnOnDrag = [bool]$state.turnOnDrag }
+    if (Test-PetStateFieldChanged -Baseline $baseline -Current $state -Name 'chatterEnabled') { $script:PetChatterEnabled = [bool]$state.chatterEnabled }
+    if (Test-PetStateFieldChanged -Baseline $baseline -Current $state -Name 'trayEnabled') { $script:PetTrayEnabled = [bool]$state.trayEnabled }
+    if (Test-PetStateFieldChanged -Baseline $baseline -Current $state -Name 'dshStatusEnabled') { $script:PetDshStatusEnabled = [bool]$state.dshStatusEnabled }
+    if (Test-PetStateFieldChanged -Baseline $baseline -Current $state -Name 'dshNotifyEnabled') { $script:PetDshNotifyEnabled = [bool]$state.dshNotifyEnabled }
+    if (Test-PetStateFieldChanged -Baseline $baseline -Current $state -Name 'autoHideFullscreen') { $script:PetAutoHideFullscreen = [bool]$state.autoHideFullscreen }
+    if ((Test-PetStateFieldChanged -Baseline $baseline -Current $state -Name 'scale') -and ($names -contains 'scale')) {
       try {
         $sc = [double]$state.scale
         if ($sc -eq 0.75 -or $sc -eq 1 -or $sc -eq 1.4) {
           if ([math]::Abs($sc - $script:PetScaleFactor) -gt 0.0001) {
             # The geometry change moves the window; persist the resulting
             # clamped position so a later helper reload restores the same spot.
-            Set-PetScale -Factor $sc -SaveState $true
+            Set-PetScale -Factor $sc -SaveState $false
+            $needsSave = $true
           }
         }
       } catch { }
@@ -792,11 +830,17 @@ function Sync-ExternalPetState {
         $script:PetLastResetRequest = $request
         Hide-PetSpeech
         Reset-PetWindowPosition
-        Save-PetState
         Show-PetSpeech -Category 'reset'
+        $needsSave = $true
       }
     }
   } catch { }
+  if ($needsSave -and -not $FromSave) {
+    # Persist the new geometry after a Host-requested scale/reset. When this
+    # function is already called by Save-PetState, that outer save does it.
+    Save-PetState
+  }
+  return $needsSave
 }
 
 $script:PetStateSyncTimer = New-Object System.Windows.Threading.DispatcherTimer

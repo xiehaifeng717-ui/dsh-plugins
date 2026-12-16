@@ -1,5 +1,5 @@
 /**
- * Host half of whale-pet 0.5.0.
+ * Host half of whale-pet 0.5.1.
  *
  * Starts the Windows desktop-pet helper and exposes a small same-origin
  * settings API so the DSH-native settings section can share state with it.
@@ -237,7 +237,7 @@ export function apply(ctx) {
         } catch (error) {
           const status = Number.isInteger(error?.statusCode) ? error.statusCode : 500
           sendJson(res, status, {
-            error: status === 400 ? 'bad-request' : 'settings-failed',
+            error: status === 400 ? 'bad-request' : status === 413 ? 'payload-too-large' : 'settings-failed',
             message: error instanceof Error ? error.message : String(error),
           })
         }
