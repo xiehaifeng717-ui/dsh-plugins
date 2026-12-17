@@ -250,12 +250,20 @@ window.__ModuleLoader__.load({
      * @returns {object} currency → period → per-1M-token prices.
      */
     function priceFor(model) {
-      return PRICES[model] ?? PRICES[MODEL_ALIASES[model]] ?? PRICES['deepseek-flash']
+      if (Object.prototype.hasOwnProperty.call(PRICES, model)) return PRICES[model]
+      const alias = Object.prototype.hasOwnProperty.call(MODEL_ALIASES, model)
+        ? MODEL_ALIASES[model]
+        : undefined
+      return alias !== undefined && Object.prototype.hasOwnProperty.call(PRICES, alias)
+        ? PRICES[alias]
+        : PRICES['deepseek-flash']
     }
 
     /** Whether a model has its own (or an aliased) published price table. */
     function isKnownModel(model) {
-      return PRICES[model] !== undefined || PRICES[MODEL_ALIASES[model]] !== undefined
+      if (Object.prototype.hasOwnProperty.call(PRICES, model)) return true
+      return Object.prototype.hasOwnProperty.call(MODEL_ALIASES, model)
+        && Object.prototype.hasOwnProperty.call(PRICES, MODEL_ALIASES[model])
     }
 
     /**

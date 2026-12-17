@@ -154,6 +154,18 @@ function clonePeriods(periods) {
   }
 }
 
+/** Read only an own model key, never a prototype member such as `constructor`. */
+function ownTotals(totals, model) {
+  return Object.prototype.hasOwnProperty.call(totals, model) ? totals[model] : undefined
+}
+
+/** Define an ordinary data property even when a model id is `__proto__`. */
+function setOwnTotals(totals, model, periods) {
+  Object.defineProperty(totals, model, {
+    value: periods, enumerable: true, configurable: true, writable: true,
+  })
+}
+
 /**
  * Fold one session event into billing buckets.
  *
@@ -200,18 +212,18 @@ export function foldEvent(state, event) {
     && bucketsEqual(previous.buckets, buckets)) return state
 
   const totals = { ...state.totals }
-  const current = clonePeriods(totals[model])
+  const current = clonePeriods(ownTotals(totals, model))
   if (previous !== undefined) {
     if (previous.model === model) {
       applyBuckets(current[previous.period], previous.buckets, -1)
     } else {
-      const restored = clonePeriods(totals[previous.model])
+      const restored = clonePeriods(ownTotals(totals, previous.model))
       applyBuckets(restored[previous.period], previous.buckets, -1)
-      totals[previous.model] = restored
+      setOwnTotals(totals, previous.model, restored)
     }
   }
   applyBuckets(current[period], buckets, 1)
-  totals[model] = current
+  setOwnTotals(totals, model, current)
   return { ...state, totals, last: { turn, step, model, period, buckets } }
 }
 
@@ -257,7 +269,7 @@ const viewSchema = {
 }
 
 /**
- * The v2 projection definition, client-visible as `usageBilling`.
+ * The v3 projection definition, client-visible as `usageBilling`.
  *
  * Deliberately **not** `summary: false`. A summary-marked projection rides
  * every Session-list row as `projectionValues[key]`, which is what lets the
@@ -267,14 +279,13 @@ const viewSchema = {
  * extra fold per row, and a Session whose log predates this projection simply
  * has no cached state and therefore no badge (see `warmBillingHistory`).
  *
- * `stateVersion` 2 adds the inherited-prefix skip: a forked Session replays its
- * parent's prefix, and counting those events would bill the child for the whole
- * parent transcript. The bump also invalidates cached version-1 rows, whose
- * fork totals were folded without the skip, so every Session is re-folded once.
+ * `stateVersion` 2 added the inherited-prefix skip for forked Sessions.
+ * `stateVersion` 3 invalidates rows folded before prototype-named model ids
+ * were stored as own data keys, so those Sessions refold without losing usage.
  */
 export const usageBillingProjection = {
   key: 'usageBilling',
-  stateVersion: 2,
+  stateVersion: 3,
   stateSchema,
   init: (_header, inheritedEventCount) => ({
     totals: {},
@@ -293,9 +304,9 @@ export const usageBillingProjection = {
  * Warm the persisted projection cache for cold Sessions.
  *
  * A Session-list row serves cold projections only from cached checkpoints, so a
- * Session whose log predates this projection — or whose row was written at
- * `stateVersion` 1 — carries no `usageBilling` value and the Sidebar badge stays
- * blank until someone opens that Session. This background pass opens each
+ * Session whose log predates this projection — or whose row was written at an
+ * older `stateVersion` — carries no usable `usageBilling` value and the Sidebar
+ * badge stays blank until someone opens that Session. This background pass opens each
  * stored Session read-only (the `sessionData` State Map seeds the cells from
  * the cache rows and folds the rest of the log on first read) and asks
  * `sessionProjectionCache.write` for the refreshed record. `write` reads the
