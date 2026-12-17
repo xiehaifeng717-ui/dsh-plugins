@@ -1,0 +1,41 @@
+{
+  "name": "@xiehaifeng717-ui/embedded-encyclopedia",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "Embedded Encyclopedia 0.0.1 UI preview: a full-page, local-first embedded systems knowledge portal in the DSH main panel. It provides navigation, a planned knowledge map, industry map, tech-radar question pool, learning paths, source-verification standards, and local reading preferences. No verified encyclopedia articles are published in this version.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/xiehaifeng717-ui/dsh-plugins.git",
+    "directory": "packages/embedded-encyclopedia"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "README.md",
+    "locale/*.json",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-api-session-controller",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  }
+}

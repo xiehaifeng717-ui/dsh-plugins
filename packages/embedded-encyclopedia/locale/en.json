@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Embedded Encyclopedia",
+    "description": "A full-page embedded systems knowledge portal in the DSH main panel (0.0.1 UI preview): home, knowledge library, industry map, tech-radar question pool, learning paths, source-verification standards, and local reading preferences. This version only shows the information architecture and planned topics; no verified articles are published, and it makes no network or model calls."
+  }
+}
