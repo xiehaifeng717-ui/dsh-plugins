@@ -348,6 +348,13 @@ async function fetchAccountChunk(origin, headers, startMs, endMs) {
         })
       }
       const body = await response.json()
+      // Platform can reject an expired grant in the top-level envelope with
+      // data absent. DSH's own account service treats code 40003 as an
+      // unauthorized result, so this is not limited to data.biz_code.
+      const topCode = body?.code
+      if (topCode === 40002 || topCode === 40003) {
+        throw platformError(`platform usage biz ${String(topCode)}`, { auth: true })
+      }
       const code = body?.data?.biz_code
       if (code !== 0) {
         throw platformError(`platform usage biz ${String(code)}`, { auth: code === 40002 || code === 40003 })
@@ -357,6 +364,8 @@ async function fetchAccountChunk(origin, headers, startMs, endMs) {
       lastError = error
       if (attempt === 0 && error?.retryable !== false) {
         await new Promise(resolve => { setTimeout(resolve, 400) })
+      } else {
+        break
       }
     }
   }

@@ -372,21 +372,30 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         if (!open || !showTokens) return undefined
         let cancelled = false
-        const load = () => fetch(accountUsageUrl(), { credentials: 'same-origin', cache: 'no-store' })
-          .then(response => (response.ok ? response.json() : Promise.reject(new Error(String(response.status)))))
-          .then((payload) => {
-            if (cancelled) return
-            if (payload?.source === 'account'
-              && payload.days !== null && typeof payload.days === 'object') {
-              setAccount({
-                days: payload.days,
-                complete: payload.partial !== true && payload.stale !== true,
-              })
-            } else if (payload?.source === 'signed-out' || payload?.source === 'unavailable') {
+        let requestSeq = 0
+        const load = () => {
+          const seq = ++requestSeq
+          return fetch(accountUsageUrl(), { credentials: 'same-origin', cache: 'no-store' })
+            .then(response => (response.ok ? response.json() : Promise.reject(new Error(String(response.status)))))
+            .then((payload) => {
+              if (cancelled || seq !== requestSeq) return
+              if (payload?.source === 'account'
+                && payload.days !== null && typeof payload.days === 'object') {
+                setAccount({
+                  days: payload.days,
+                  complete: payload.partial !== true && payload.stale !== true,
+                })
+              } else {
+                setAccount(null)
+              }
+            })
+            .catch(() => {
+              if (cancelled || seq !== requestSeq) return
+              // A failed refresh must not keep presenting an old account as
+              // current/complete inside the compact calendar view.
               setAccount(null)
-            }
-          })
-          .catch(() => {})
+            })
+        }
         const onFocus = () => { if (!cancelled) void load() }
         void load()
         window.addEventListener('focus', onFocus)
@@ -756,7 +765,9 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         let cancelled = false
         const controller = new AbortController()
+        let requestSeq = 0
         const load = async force => {
+          const seq = ++requestSeq
           try {
             const response = await fetch(
               accountUsageUrl(force),
@@ -764,7 +775,7 @@ window.__ModuleLoader__.load({
             )
             if (!response.ok) throw new Error(String(response.status))
             const payload = await response.json()
-            if (cancelled) return
+            if (cancelled || seq !== requestSeq) return
             if (payload?.source === 'account' && payload.days !== null && typeof payload.days === 'object') {
               setAccount({
                 status: 'account',
@@ -777,11 +788,15 @@ window.__ModuleLoader__.load({
               setAccount({ status: 'local', days: null })
             } else {
               // A transient error keeps the last account-wide reading.
-              setAccount(current => (current.status === 'account' ? current : { status: 'local', days: null }))
+              setAccount(current => (current.status === 'account'
+                ? { ...current, stale: true }
+                : { status: 'local', days: null }))
             }
           } catch {
-            if (cancelled) return
-            setAccount(current => (current.status === 'account' ? current : { status: 'local', days: null }))
+            if (cancelled || seq !== requestSeq) return
+            setAccount(current => (current.status === 'account'
+              ? { ...current, stale: true }
+              : { status: 'local', days: null }))
           }
         }
         void load(false)
