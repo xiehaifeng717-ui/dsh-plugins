@@ -1,9 +1,9 @@
 {
   "name": "@xiehaifeng717-ui/whale-pet",
-  "version": "0.5.2",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
-  "description": "A Windows whale-girl desktop pet with idle motion, local dialogue, three views and size presets, a system tray icon, and live DSH session status/reminder bubbles with click-to-return and fullscreen auto-hide.",
+  "description": "A Windows whale-girl desktop pet with three-view turning, size presets, local dialogue, auto-walk, quiet hours, pomodoro/water/hourly reminders, small idle actions, holiday and birthday greetings, a system tray icon, and live DSH status/reminder bubbles.",
   "license": "MIT",
   "repository": {
     "type": "git",

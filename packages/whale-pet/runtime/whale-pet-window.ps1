@@ -134,9 +134,89 @@ $script:PetUserHidden = $false
 $script:PetFullscreenHidden = $false
 $script:PetInSaveState = $false
 
+# ---- Local lifestyle features (walk / quiet hours / focus reminders) ----
+$script:PetWalkEnabled = $true
+$script:PetWalkActive = $false
+$script:PetWalkDir = 1
+$script:PetWalkSpeed = 38.0
+$script:PetWalkRemaining = 0.0
+$script:PetWalkPhase = 0.0
+$script:PetWalkNextAt = 20.0
+$script:PetWalkPreOrientation = 'front'
+$script:PetWalkPreFacingLeft = $false
+$script:PetQuietHoursEnabled = $false
+$script:PetQuietStart = '22:00'
+$script:PetQuietEnd = '08:00'
+$script:PetQuietNow = $false
+$script:PetPomodoroEnabled = $false
+$script:PetPomodoroFocusMinutes = 25
+$script:PetPomodoroBreakMinutes = 5
+$script:PetPomodoroPhase = 'focus'
+$script:PetPomodoroRemaining = 0.0
+$script:PetPomodoroPaused = $false
+$script:PetPomodoroActive = $false
+$script:PetPomodoroLastTick = 0.0
+$script:PetWaterEnabled = $false
+$script:PetWaterIntervalMinutes = 45
+$script:PetWaterScheduledMinutes = 0
+$script:PetNextWaterAt = 0.0
+$script:PetHourlyEnabled = $false
+$script:PetLastHourChimed = ''
+$script:PetBirthday = ''
+$script:PetLastDailyGreetingDay = ''
+$script:PetCelebrateUntil = 0.0
+$script:PetDailyMarkerPath = ''
+if (-not [string]::IsNullOrWhiteSpace($StatePath)) {
+  $script:PetDailyMarkerPath = Join-Path (Split-Path -Parent $StatePath) 'daily-greeting.txt'
+  if (Test-Path -LiteralPath $script:PetDailyMarkerPath) {
+    try { $script:PetLastDailyGreetingDay = ([System.IO.File]::ReadAllText($script:PetDailyMarkerPath, [System.Text.Encoding]::UTF8)).Trim() } catch { }
+  }
+}
+
+# ---- Procedural idle actions: blink, tilt, nap, sit, head pat, edge peek ----
+$script:PetNextBlinkAt = 3.0
+$script:PetBlinkUntil = 0.0
+$script:PetNextTiltAt = 8.0
+$script:PetTiltUntil = 0.0
+$script:PetTiltAngle = 0.0
+$script:PetSitUntil = 0.0
+$script:PetNapActive = $false
+$script:PetNapUntil = 0.0
+$script:PetNextNapAt = 110.0
+$script:PetPatAt = -100.0
+$script:PetClickOnHead = $false
+$script:PetPeekActive = $false
+$script:PetPeekBaseLeft = 0.0
+$script:PetPeekDir = 1
+$script:PetPeekStart = 0.0
+$script:PetPeekDuration = 2.4
+$script:PetPrePeekOrientation = 'front'
+$script:PetPrePeekFacingLeft = $false
+$script:PetLastFrameTime = 0.0
+
 function New-PetBrush {
   param([byte]$A, [byte]$R, [byte]$G, [byte]$B)
   return [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb($A, $R, $G, $B))
+}
+
+function Test-PetClockText {
+  param([string]$Text)
+  return ($Text -match '^([01]\d|2[0-3]):[0-5]\d$')
+}
+
+function Test-PetBirthdayText {
+  param([string]$Text)
+  if ([string]::IsNullOrEmpty($Text)) { return $true }
+  if ($Text -notmatch '^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$') { return $false }
+  $parsed = [datetime]::MinValue
+  return [datetime]::TryParseExact("2024-$Text", 'yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$parsed)
+}
+
+function ConvertTo-PetClockMinutes {
+  param([string]$Text)
+  if (-not (Test-PetClockText -Text $Text)) { return -1 }
+  $parts = $Text.Split(':')
+  return ([int]$parts[0] * 60) + [int]$parts[1]
 }
 
 $script:PetFontFamily = [System.Windows.Media.FontFamily]::new('Microsoft YaHei UI, Segoe UI')
@@ -337,6 +417,8 @@ function Set-PetScale {
   param([double]$Factor, [bool]$SaveState = $true)
   if (-not ($Factor -eq 0.75 -or $Factor -eq 1 -or $Factor -eq 1.4)) { return }
   if ([math]::Abs($Factor - $script:PetScaleFactor) -lt 0.0001) { return }
+  if ($script:PetWalkActive) { try { Stop-PetWalk -SavePosition $false } catch { } }
+  if ($script:PetPeekActive) { try { Stop-PetEdgePeek } catch { } }
   $oldLeft = $script:PetWindow.Left
   $oldTop = $script:PetWindow.Top
   $oldWidth = $script:PetWidth
@@ -377,6 +459,23 @@ function Load-PetState {
     if ($names -contains 'dshStatusEnabled') { $script:PetDshStatusEnabled = [bool]$state.dshStatusEnabled }
     if ($names -contains 'dshNotifyEnabled') { $script:PetDshNotifyEnabled = [bool]$state.dshNotifyEnabled }
     if ($names -contains 'autoHideFullscreen') { $script:PetAutoHideFullscreen = [bool]$state.autoHideFullscreen }
+    if ($names -contains 'walkEnabled') { $script:PetWalkEnabled = [bool]$state.walkEnabled }
+    if ($names -contains 'quietHoursEnabled') { $script:PetQuietHoursEnabled = [bool]$state.quietHoursEnabled }
+    if (($names -contains 'quietStart') -and (Test-PetClockText -Text ([string]$state.quietStart))) { $script:PetQuietStart = [string]$state.quietStart }
+    if (($names -contains 'quietEnd') -and (Test-PetClockText -Text ([string]$state.quietEnd))) { $script:PetQuietEnd = [string]$state.quietEnd }
+    if ($names -contains 'pomodoroEnabled') { $script:PetPomodoroEnabled = [bool]$state.pomodoroEnabled }
+    if ($names -contains 'pomodoroFocusMinutes') {
+      try { $v = [int]$state.pomodoroFocusMinutes; if ($v -ge 1 -and $v -le 180) { $script:PetPomodoroFocusMinutes = $v } } catch { }
+    }
+    if ($names -contains 'pomodoroBreakMinutes') {
+      try { $v = [int]$state.pomodoroBreakMinutes; if ($v -ge 1 -and $v -le 60) { $script:PetPomodoroBreakMinutes = $v } } catch { }
+    }
+    if ($names -contains 'waterEnabled') { $script:PetWaterEnabled = [bool]$state.waterEnabled }
+    if ($names -contains 'waterIntervalMinutes') {
+      try { $v = [int]$state.waterIntervalMinutes; if ($v -ge 5 -and $v -le 240) { $script:PetWaterIntervalMinutes = $v } } catch { }
+    }
+    if ($names -contains 'hourlyEnabled') { $script:PetHourlyEnabled = [bool]$state.hourlyEnabled }
+    if (($names -contains 'birthday') -and (Test-PetBirthdayText -Text ([string]$state.birthday))) { $script:PetBirthday = [string]$state.birthday }
     if (($names -contains 'left') -and ($names -contains 'top')) {
       try {
         $l = [double]$state.left
@@ -405,7 +504,7 @@ function Save-PetState {
       New-Item -ItemType Directory -Path $dir -Force | Out-Null
     }
     $payload = [ordered]@{
-      version = 4
+      version = 5
       left = [math]::Round($script:PetWindow.Left, 2)
       top = [math]::Round($script:PetWindow.Top, 2)
       locked = [bool]$script:PetLocked
@@ -417,6 +516,17 @@ function Save-PetState {
       dshStatusEnabled = [bool]$script:PetDshStatusEnabled
       dshNotifyEnabled = [bool]$script:PetDshNotifyEnabled
       autoHideFullscreen = [bool]$script:PetAutoHideFullscreen
+      walkEnabled = [bool]$script:PetWalkEnabled
+      quietHoursEnabled = [bool]$script:PetQuietHoursEnabled
+      quietStart = [string]$script:PetQuietStart
+      quietEnd = [string]$script:PetQuietEnd
+      pomodoroEnabled = [bool]$script:PetPomodoroEnabled
+      pomodoroFocusMinutes = [int]$script:PetPomodoroFocusMinutes
+      pomodoroBreakMinutes = [int]$script:PetPomodoroBreakMinutes
+      waterEnabled = [bool]$script:PetWaterEnabled
+      waterIntervalMinutes = [int]$script:PetWaterIntervalMinutes
+      hourlyEnabled = [bool]$script:PetHourlyEnabled
+      birthday = [string]$script:PetBirthday
     }
     $json = $payload | ConvertTo-Json -Compress
     $tmp = "$($script:PetStatePath).tmp"
@@ -462,6 +572,12 @@ $script:PetPhrases = @{
     '别戳啦，会扁的！',
     '你手不累吗？',
     '哼，再戳我就不理你了。'
+  )
+  'pat' = @(
+    '嘿嘿，摸头会变矮的。',
+    '唔…再摸一下。',
+    '发型要乱了啦。',
+    '摸头也没用，我还是要摸鱼。'
   )
   'dragStart' = @(
     '放我下来！',
@@ -725,9 +841,15 @@ function Update-PetDshPresentation {
   $item = $null
   $snapshot = $script:PetDshStatusSnapshot
   if ($null -ne $snapshot) {
+    $quiet = $script:PetQuietNow
     if ($script:PetDshNotifyEnabled -and $null -ne $snapshot.alert) {
-      $item = $snapshot.alert
-    } elseif ($script:PetDshStatusEnabled -and $null -ne $snapshot.stateBubble) {
+      $alertKind = [string]$snapshot.alert.kind
+      $isWaiting = ($alertKind -eq 'waiting-approval' -or $alertKind -eq 'waiting-question')
+      if ((-not $quiet) -or $isWaiting) {
+        $item = $snapshot.alert
+      }
+    }
+    if ($null -eq $item -and (-not $quiet) -and $script:PetDshStatusEnabled -and $null -ne $snapshot.stateBubble) {
       $item = $snapshot.stateBubble
     }
   }
@@ -773,7 +895,7 @@ function Sync-PetDshStatus {
 function Sync-PetFullscreenState {
   try {
     Update-PetBounds
-    if (-not $script:PetPressed) {
+    if (-not $script:PetPressed -and -not $script:PetPeekActive) {
       Set-PetWindowPosition -Left $script:PetWindow.Left -Top $script:PetWindow.Top
     }
   } catch { }
@@ -791,8 +913,256 @@ function Sync-PetFullscreenState {
 
 # ---------- Right-click menu styled after the DSH context menu ----------
 
+function Test-PetQuietNow {
+  if (-not $script:PetQuietHoursEnabled) { return $false }
+  $start = ConvertTo-PetClockMinutes -Text $script:PetQuietStart
+  $end = ConvertTo-PetClockMinutes -Text $script:PetQuietEnd
+  if ($start -lt 0 -or $end -lt 0 -or $start -eq $end) { return $false }
+  $now = Get-Date
+  $minutes = ($now.Hour * 60) + $now.Minute
+  if ($start -lt $end) { return ($minutes -ge $start -and $minutes -lt $end) }
+  return ($minutes -ge $start -or $minutes -lt $end)
+}
+
+function Update-PetQuietState {
+  $quiet = Test-PetQuietNow
+  if ($quiet -eq $script:PetQuietNow) { return }
+  $script:PetQuietNow = $quiet
+  if ($quiet -and $script:PetWalkActive) {
+    try { Stop-PetWalk -SavePosition $true } catch { }
+  }
+  if (-not $quiet) { Reset-PetChatterTimer }
+  try { Update-PetDshPresentation } catch { }
+}
+
+function Test-PetCanAnnounce {
+  return (-not $script:PetQuietNow) -and (-not $script:PetUserHidden) -and (-not $script:PetFullscreenHidden) `
+    -and $script:PetWindow.IsVisible -and (-not $script:PetPressed) `
+    -and ($null -eq $script:PetMenuWindow) -and ($null -eq $script:PetSettingsWindow)
+}
+
+function Show-PetLocalReminder {
+  param(
+    [string]$Text,
+    [string]$Tone = 'info',
+    [double]$TtlSeconds = 4.5,
+    [bool]$Bounce = $true
+  )
+  if ([string]::IsNullOrWhiteSpace($Text)) { return $false }
+  if (-not (Test-PetCanAnnounce)) { return $false }
+  $script:PetDshShownKey = ''
+  Show-PetSpeech -Text $Text -Source 'pet' -Tone $Tone -TtlSeconds $TtlSeconds
+  if ($Bounce) { $script:PetClickAt = $script:PetClock.Elapsed.TotalSeconds }
+  return $true
+}
+
+function Get-PetDailyGreeting {
+  $now = Get-Date
+  $monthDay = $now.ToString('MM-dd')
+  if (-not [string]::IsNullOrEmpty($script:PetBirthday) -and $script:PetBirthday -eq $monthDay) {
+    return [pscustomobject]@{ Text = '生日快乐！今天你是主角，许个愿吧～'; Tone = 'done' }
+  }
+  switch ($monthDay) {
+    '01-01' { return [pscustomobject]@{ Text = '新年快乐！新的一年也要一起摸鱼呀～'; Tone = 'done' } }
+    '02-14' { return [pscustomobject]@{ Text = '今天是情人节，记得给自己也留一点甜～'; Tone = 'done' } }
+    '03-08' { return [pscustomobject]@{ Text = '今天是妇女节，愿每一种样子都被好好看见～'; Tone = 'done' } }
+    '05-01' { return [pscustomobject]@{ Text = '劳动节快乐！今天可以心安理得地休息啦。'; Tone = 'done' } }
+    '06-01' { return [pscustomobject]@{ Text = '儿童节快乐！今天可以多摸一会儿鱼。'; Tone = 'done' } }
+    '10-01' { return [pscustomobject]@{ Text = '国庆节快乐！出去走走，或者在家好好躺平～'; Tone = 'done' } }
+    '12-25' { return [pscustomobject]@{ Text = '圣诞快乐！今天也要开开心心的。'; Tone = 'done' } }
+    '12-31' { return [pscustomobject]@{ Text = '跨年夜快乐！新的一年也请多多关照～'; Tone = 'done' } }
+    default { return $null }
+  }
+}
+
+function Update-PetDailyGreeting {
+  $now = Get-Date
+  $today = $now.ToString('yyyy-MM-dd')
+  if ($script:PetLastDailyGreetingDay -eq $today) { return }
+  $greeting = Get-PetDailyGreeting
+  if ($null -eq $greeting) { return }
+  if (Show-PetLocalReminder -Text $greeting.Text -Tone $greeting.Tone -TtlSeconds 5.0) {
+    $script:PetLastDailyGreetingDay = $today
+    $script:PetCelebrateUntil = $script:PetClock.Elapsed.TotalSeconds + 2.4
+    try {
+      if (-not [string]::IsNullOrWhiteSpace($script:PetDailyMarkerPath)) {
+        [System.IO.File]::WriteAllText($script:PetDailyMarkerPath, $today, (New-Object System.Text.UTF8Encoding($false)))
+      }
+    } catch { }
+  }
+}
+
+function Update-PetPomodoroTimer {
+  param([double]$Now)
+  if (-not $script:PetPomodoroEnabled) {
+    $script:PetPomodoroActive = $false
+    $script:PetPomodoroPaused = $false
+    $script:PetPomodoroRemaining = 0.0
+    $script:PetPomodoroLastTick = $Now
+    return
+  }
+  if (-not $script:PetPomodoroActive) {
+    $script:PetPomodoroActive = $true
+    $script:PetPomodoroPhase = 'focus'
+    $script:PetPomodoroRemaining = [double]$script:PetPomodoroFocusMinutes * 60.0
+    $script:PetPomodoroPaused = $false
+    $script:PetPomodoroLastTick = $Now
+    return
+  }
+  if ($script:PetPomodoroPaused) {
+    $script:PetPomodoroLastTick = $Now
+    return
+  }
+  $dt = $Now - $script:PetPomodoroLastTick
+  $script:PetPomodoroLastTick = $Now
+  if ($dt -lt 0) { $dt = 0.0 }
+  if ($dt -gt 5.0) { $dt = 5.0 }
+  $script:PetPomodoroRemaining -= $dt
+  if ($script:PetPomodoroRemaining -le 0) {
+    if ($script:PetPomodoroPhase -eq 'focus') {
+      $script:PetPomodoroPhase = 'break'
+      $script:PetPomodoroRemaining = [double]$script:PetPomodoroBreakMinutes * 60.0
+      $message = "专注完成啦，起来休息 $($script:PetPomodoroBreakMinutes) 分钟吧～"
+      $tone = 'done'
+    } else {
+      $script:PetPomodoroPhase = 'focus'
+      $script:PetPomodoroRemaining = [double]$script:PetPomodoroFocusMinutes * 60.0
+      $message = '休息结束，开始下一轮专注吧～'
+      $tone = 'working'
+    }
+    $null = Show-PetLocalReminder -Text $message -Tone $tone -TtlSeconds 4.5
+  }
+}
+
+function Skip-PetPomodoroPhase {
+  if (-not $script:PetPomodoroEnabled -or -not $script:PetPomodoroActive) { return }
+  $script:PetPomodoroPaused = $false
+  if ($script:PetPomodoroPhase -eq 'focus') {
+    $script:PetPomodoroPhase = 'break'
+    $script:PetPomodoroRemaining = [double]$script:PetPomodoroBreakMinutes * 60.0
+    $message = "跳过专注，先休息 $($script:PetPomodoroBreakMinutes) 分钟吧～"
+    $tone = 'info'
+  } else {
+    $script:PetPomodoroPhase = 'focus'
+    $script:PetPomodoroRemaining = [double]$script:PetPomodoroFocusMinutes * 60.0
+    $message = '休息结束，开始下一轮专注吧～'
+    $tone = 'working'
+  }
+  $script:PetPomodoroLastTick = $script:PetClock.Elapsed.TotalSeconds
+  $null = Show-PetLocalReminder -Text $message -Tone $tone -TtlSeconds 3.2
+}
+
+function Update-PetWaterTimer {
+  param([double]$Now)
+  if (-not $script:PetWaterEnabled) {
+    $script:PetNextWaterAt = 0.0
+    $script:PetWaterScheduledMinutes = 0
+    return
+  }
+  if ($script:PetNextWaterAt -le 0 -or $script:PetWaterScheduledMinutes -ne $script:PetWaterIntervalMinutes) {
+    $script:PetNextWaterAt = $Now + ([double]$script:PetWaterIntervalMinutes * 60.0)
+    $script:PetWaterScheduledMinutes = $script:PetWaterIntervalMinutes
+    return
+  }
+  if ($Now -lt $script:PetNextWaterAt) { return }
+  if (Show-PetLocalReminder -Text '该喝水啦，起来喝一口水吧～' -Tone 'done' -TtlSeconds 4.5) {
+    $script:PetNextWaterAt = $Now + ([double]$script:PetWaterIntervalMinutes * 60.0)
+    $script:PetWaterScheduledMinutes = $script:PetWaterIntervalMinutes
+  } else {
+    $script:PetNextWaterAt = $Now + 60.0
+  }
+}
+
+function Update-PetHourlyChime {
+  if (-not $script:PetHourlyEnabled) { return }
+  $now = Get-Date
+  if ($now.Minute -ne 0) { return }
+  $key = $now.ToString('yyyy-MM-dd HH')
+  if ($script:PetLastHourChimed -eq $key) { return }
+  $script:PetLastHourChimed = $key
+  $null = Show-PetLocalReminder -Text ("现在是 " + $now.ToString('HH') + " 点啦～") -Tone 'info' -TtlSeconds 4.0
+}
+
+function Update-PetLocalTimers {
+  $now = $script:PetClock.Elapsed.TotalSeconds
+  try { Update-PetQuietState } catch { }
+  try { Update-PetPomodoroTimer -Now $now } catch { }
+  try { Update-PetWaterTimer -Now $now } catch { }
+  try { Update-PetHourlyChime } catch { }
+  try { Update-PetDailyGreeting } catch { }
+}
+
+function Test-PetWalkAllowed {
+  return $script:PetWalkEnabled -and $script:PetIdleEnabled -and (-not $script:PetLocked) `
+    -and (-not $script:PetQuietNow) -and (-not $script:PetPressed) `
+    -and ($null -eq $script:PetMenuWindow) -and ($null -eq $script:PetSettingsWindow) `
+    -and (-not $script:PetUserHidden) -and (-not $script:PetFullscreenHidden) `
+    -and $script:PetWindow.IsVisible -and (-not $script:PetNapActive) -and (-not $script:PetPeekActive)
+}
+
+function Start-PetWalk {
+  if (-not (Test-PetWalkAllowed)) { return $false }
+  $script:PetWalkPreOrientation = $script:PetOrientation
+  $script:PetWalkPreFacingLeft = $script:PetFacingLeft
+  $script:PetWalkDir = if ((Get-Random -Minimum 0 -Maximum 2) -eq 0) { -1 } else { 1 }
+  $script:PetWalkRemaining = [double](Get-Random -Minimum 28 -Maximum 72)
+  $script:PetWalkPhase = 0.0
+  $script:PetWalkActive = $true
+  Set-PetOrientation -Orientation 'side' -FacingLeft ($script:PetWalkDir -lt 0)
+  return $true
+}
+
+function Stop-PetWalk {
+  param([bool]$SavePosition = $true)
+  if (-not $script:PetWalkActive) { return }
+  $script:PetWalkActive = $false
+  $script:PetWalkRemaining = 0.0
+  Set-PetOrientation -Orientation $script:PetWalkPreOrientation -FacingLeft $script:PetWalkPreFacingLeft
+  $now = $script:PetClock.Elapsed.TotalSeconds
+  $script:PetWalkNextAt = $now + (Get-Random -Minimum 22 -Maximum 46)
+  if ($SavePosition) {
+    try { Save-PetState } catch { }
+    if ((Get-Random -Minimum 0 -Maximum 2) -eq 0) {
+      $script:PetSitUntil = $now + ((Get-Random -Minimum 220 -Maximum 420) / 100.0)
+    }
+  }
+}
+
+function Start-PetEdgePeek {
+  param([bool]$AtLeftEdge)
+  if (-not $script:PetWindow.IsVisible -or $script:PetPressed -or $script:PetLocked -or $script:PetPeekActive -or $script:PetWalkActive) { return }
+  $script:PetPrePeekOrientation = $script:PetOrientation
+  $script:PetPrePeekFacingLeft = $script:PetFacingLeft
+  $script:PetPeekBaseLeft = $script:PetWindow.Left
+  $script:PetPeekDir = if ($AtLeftEdge) { -1 } else { 1 }
+  $script:PetPeekStart = $script:PetClock.Elapsed.TotalSeconds
+  $script:PetPeekActive = $true
+  if ($AtLeftEdge) {
+    Set-PetOrientation -Orientation 'side' -FacingLeft $false
+  } else {
+    Set-PetOrientation -Orientation 'side' -FacingLeft $true
+  }
+}
+
+function Stop-PetEdgePeek {
+  if (-not $script:PetPeekActive) { return }
+  $script:PetPeekActive = $false
+  try { $script:PetWindow.Left = $script:PetPeekBaseLeft } catch { }
+  Set-PetOrientation -Orientation $script:PetPrePeekOrientation -FacingLeft $script:PetPrePeekFacingLeft
+}
+
 function Reset-PetChatterTimer {
-  $script:PetNextChatterAt = $script:PetClock.Elapsed.TotalSeconds + $script:PetIdleChatterAfter
+  $now = $script:PetClock.Elapsed.TotalSeconds
+  $script:PetNextChatterAt = $now + $script:PetIdleChatterAfter
+  $script:PetNextWalkAt = $now + (Get-Random -Minimum 20 -Maximum 40)
+  $script:PetNextNapAt = $now + (Get-Random -Minimum 100 -Maximum 180)
+  $script:PetNextBlinkAt = $now + ((Get-Random -Minimum 250 -Maximum 600) / 100.0)
+  $script:PetNextTiltAt = $now + ((Get-Random -Minimum 700 -Maximum 1300) / 100.0)
+  $script:PetNapActive = $false
+  $script:PetNapUntil = 0.0
+  $script:PetSitUntil = 0.0
+  $script:PetTiltUntil = 0.0
+  $script:PetBlinkUntil = 0.0
 }
 
 function Get-PetGreetingCategory {
@@ -806,6 +1176,13 @@ function Get-PetGreetingCategory {
 
 function Invoke-PetClick {
   $now = $script:PetClock.Elapsed.TotalSeconds
+  if ($script:PetClickOnHead) {
+    $script:PetPatAt = $now
+    Show-PetSpeech -Category 'pat'
+    $script:PetClickAt = $now
+    Reset-PetChatterTimer
+    return
+  }
   $since = $now - $script:PetClickAt
   if ($script:PetClickAt -lt -50 -or $since -gt 600) {
     Show-PetSpeech -Category (Get-PetGreetingCategory)
@@ -884,6 +1261,19 @@ function Invoke-PetMenuCommand {
     }
     'say' {
       Show-PetSpeech
+    }
+    'pomodoroToggle' {
+      if ($script:PetPomodoroEnabled) {
+        $script:PetPomodoroPaused = -not $script:PetPomodoroPaused
+        if ($script:PetPomodoroPaused) {
+          $null = Show-PetLocalReminder -Text '专注先暂停一下，等会儿再继续～' -Tone 'info' -TtlSeconds 3.0
+        } else {
+          $null = Show-PetLocalReminder -Text '好，继续专注～' -Tone 'working' -TtlSeconds 3.0
+        }
+      }
+    }
+    'pomodoroSkip' {
+      if ($script:PetPomodoroEnabled) { Skip-PetPomodoroPhase }
     }
     'settings' {
       Hide-PetSpeech
@@ -1042,6 +1432,14 @@ function New-PetMenuWindow {
   if ($script:PetIdleEnabled) { $idleHint = '已开启' }
   Add-PetMenuItem -Stack $stack -Label '待机微动效' -Hint $idleHint -Command 'idle' -IconData 'M 1.5,8 L 4.5,8 L 6,4 L 8.5,12 L 10,8 L 14.5,8'
   Add-PetMenuItem -Stack $stack -Label '再说一句' -Command 'say' -IconData 'M 3,4 L 13,4 L 13,11 L 7.5,11 L 4.5,13 L 4.5,11 L 3,11 Z'
+  if ($script:PetPomodoroEnabled) {
+    if ($script:PetPomodoroPaused) {
+      Add-PetMenuItem -Stack $stack -Label '继续专注' -Command 'pomodoroToggle' -IconData 'M 5,3 L 13,8 L 5,13 Z'
+    } else {
+      Add-PetMenuItem -Stack $stack -Label '暂停专注' -Command 'pomodoroToggle' -IconData 'M 5,3 L 5,13 M 11,3 L 11,13'
+    }
+    Add-PetMenuItem -Stack $stack -Label '跳过当前阶段' -Command 'pomodoroSkip' -IconData 'M 4,3 L 8,8 L 4,13 M 12,3 L 12,13'
+  }
   Add-PetMenuDivider -Stack $stack
   Add-PetMenuItem -Stack $stack -Label '设置…' -Command 'settings' -IconData 'M 2,5 H 14 M 2,11 H 14 M 5.5,3 V 7 M 10.5,9 V 13'
   Add-PetMenuItem -Stack $stack -Label '关于大肥鱼…' -Command 'about' -IconData 'M 8,2 A 6,6 0 1 0 8,14 A 6,6 0 1 0 8,2 M 8,7.2 L 8,11 M 8,4.6 L 8,4.9'
@@ -1101,6 +1499,8 @@ $window.Add_MouseRightButtonUp({
     $script:PetSingleClickTimer.Stop()
     $script:PetSecondClickPending = $false
   }
+  if ($script:PetWalkActive) { try { Stop-PetWalk -SavePosition $true } catch { } }
+  if ($script:PetPeekActive) { try { Stop-PetEdgePeek } catch { } }
   Reset-PetChatterTimer
   $point = $_.GetPosition($script:PetWindow)
   $cursorLeft = $script:PetWindow.Left + $point.X
@@ -1120,6 +1520,8 @@ $script:PetSingleClickTimer.Add_Tick({
 
 $window.Add_MouseWheel({
   if (([System.Windows.Input.Keyboard]::Modifiers -band [System.Windows.Input.ModifierKeys]::Control) -ne 0) {
+    if ($script:PetWalkActive) { try { Stop-PetWalk -SavePosition $true } catch { } }
+    if ($script:PetPeekActive) { try { Stop-PetEdgePeek } catch { } }
     $levels = @(0.75, 1.0, 1.4)
     $index = 1
     for ($i = 0; $i -lt $levels.Count; $i++) {
@@ -1138,7 +1540,10 @@ $window.Add_MouseWheel({
 
 $image.Add_MouseLeftButtonDown({
   if ($_.ChangedButton -ne [System.Windows.Input.MouseButton]::Left) { return }
+  if ($script:PetWalkActive) { try { Stop-PetWalk -SavePosition $true } catch { } }
+  if ($script:PetPeekActive) { try { Stop-PetEdgePeek } catch { } }
   $point = $_.GetPosition($script:PetWindow)
+  $script:PetClickOnHead = ($point.Y -lt ($script:PetHeight * 0.50))
   $script:PetDragOffsetX = $point.X
   $script:PetDragOffsetY = $point.Y
   $script:PetPressed = $true
@@ -1207,6 +1612,15 @@ $window.Add_MouseLeftButtonUp({
     if ($wasMoved) {
       Save-PetState
       Show-PetSpeech -Category 'dragEnd'
+      if (-not $script:PetLocked) {
+        $leftGap = $script:PetWindow.Left - $script:PetBoundLeft
+        $rightGap = $script:PetBoundRight - ($script:PetWindow.Left + $script:PetWidth)
+        if ($leftGap -lt 32 -and $leftGap -le $rightGap) {
+          try { Start-PetEdgePeek -AtLeftEdge $true } catch { }
+        } elseif ($rightGap -lt 32) {
+          try { Start-PetEdgePeek -AtLeftEdge $false } catch { }
+        }
+      }
     }
     Reset-PetChatterTimer
   } elseif ($script:PetSecondClickPending) {
@@ -1248,6 +1662,7 @@ $window.Add_Closing({
   try { $script:PetSingleClickTimer.Stop() } catch { }
   try { $script:PetFullscreenTimer.Stop() } catch { }
   try { $script:PetDshStatusTimer.Stop() } catch { }
+  try { $script:PetReminderTimer.Stop() } catch { }
 })
 
 # ---------- Per-frame transforms: idle breathing/sway + click bounce ----------
@@ -1256,10 +1671,88 @@ $script:PetFrameTimer = New-Object System.Windows.Threading.DispatcherTimer
 $script:PetFrameTimer.Interval = [TimeSpan]::FromMilliseconds(33)
 $script:PetFrameTimer.Add_Tick({
   $t = $script:PetClock.Elapsed.TotalSeconds
+  $dt = $t - $script:PetLastFrameTime
+  if ($dt -lt 0 -or $dt -gt 0.25) { $dt = 0.033 }
+  $script:PetLastFrameTime = $t
   $scaleX = 1.0
   $scaleY = 1.0
   $angle = 0.0
   $lift = 0.0
+
+  if (-not $script:PetIdleEnabled) {
+    if ($script:PetWalkActive) { try { Stop-PetWalk -SavePosition $true } catch { } }
+    $script:PetNapActive = $false
+    $script:PetNapUntil = 0.0
+    $script:PetSitUntil = 0.0
+  }
+
+  if ($script:PetWalkActive) {
+    if (-not (Test-PetWalkAllowed)) {
+      try { Stop-PetWalk -SavePosition $true } catch { }
+    } else {
+      $step = $script:PetWalkSpeed * $dt
+      if ($step -gt $script:PetWalkRemaining) { $step = $script:PetWalkRemaining }
+      $oldLeft = $script:PetWindow.Left
+      Set-PetWindowPosition -Left ($oldLeft + ($script:PetWalkDir * $step)) -Top $script:PetWindow.Top
+      $newLeft = $script:PetWindow.Left
+      $moved = [math]::Abs($newLeft - $oldLeft)
+      $script:PetWalkRemaining -= $moved
+      $script:PetWalkPhase += $dt * 9.0
+      if ($script:PetBubbleWindow.IsVisible) { try { Position-PetSpeech } catch { } }
+      $atBound = if ($script:PetWalkDir -lt 0) {
+        $newLeft -le ($script:PetBoundLeft + 0.05)
+      } else {
+        $newLeft -ge ($script:PetBoundRight - $script:PetWidth - 2.05)
+      }
+      if ($script:PetWalkRemaining -le 0.1 -or $atBound) {
+        try { Stop-PetWalk -SavePosition $true } catch { }
+      }
+    }
+  }
+
+  if ($script:PetPeekActive) {
+    if ($script:PetPressed -or $null -ne $script:PetMenuWindow -or $null -ne $script:PetSettingsWindow -or $script:PetWalkActive -or -not $script:PetWindow.IsVisible) {
+      try { Stop-PetEdgePeek } catch { }
+    } else {
+      $peekAge = $t - $script:PetPeekStart
+      if ($peekAge -ge $script:PetPeekDuration) {
+        try { Stop-PetEdgePeek } catch { }
+      } else {
+        $slide = 0.32
+        $peekP = 1.0
+        if ($peekAge -lt $slide) { $peekP = $peekAge / $slide }
+        elseif ($peekAge -gt ($script:PetPeekDuration - $slide)) { $peekP = ($script:PetPeekDuration - $peekAge) / $slide }
+        if ($peekP -lt 0) { $peekP = 0.0 }
+        if ($peekP -gt 1) { $peekP = 1.0 }
+        $script:PetWindow.Left = $script:PetPeekBaseLeft + ($script:PetPeekDir * 23.0 * $peekP)
+        if ($script:PetBubbleWindow.IsVisible) { try { Position-PetSpeech } catch { } }
+      }
+    }
+  }
+
+  if ($script:PetNapActive -and $t -ge $script:PetNapUntil) {
+    # A nap is only a short idle phase, not a terminal state: wake up on its
+    # own so later automatic walks/chatter can still happen without a click.
+    $script:PetNapActive = $false
+    $script:PetNapUntil = 0.0
+    $script:PetNextNapAt = $t + (Get-Random -Minimum 120 -Maximum 240)
+  }
+
+  if ($script:PetIdleEnabled -and -not $script:PetWalkActive -and -not $script:PetPeekActive -and -not $script:PetNapActive `
+      -and $t -ge $script:PetNextNapAt -and $script:PetWindow.IsVisible -and -not $script:PetPressed `
+      -and $null -eq $script:PetMenuWindow -and $null -eq $script:PetSettingsWindow) {
+    $script:PetNapActive = $true
+    $script:PetNapUntil = $t + (Get-Random -Minimum 30 -Maximum 60)
+    $script:PetSitUntil = 0.0
+    if (Test-PetCanAnnounce) {
+      $null = Show-PetLocalReminder -Text 'Zzz…' -Tone 'info' -TtlSeconds 2.6 -Bounce $false
+    }
+  }
+
+  if ($script:PetIdleEnabled -and -not $script:PetWalkActive -and -not $script:PetNapActive -and -not $script:PetPeekActive `
+      -and $t -ge $script:PetWalkNextAt) {
+    if (Test-PetWalkAllowed) { $null = Start-PetWalk }
+  }
 
   if ($script:PetIdleEnabled -and -not $script:PetPressed) {
     $breathe = [math]::Sin($t * 2.0 * [math]::PI / 3.6)
@@ -1267,6 +1760,59 @@ $script:PetFrameTimer.Add_Tick({
     $scaleY = 1.0 + (0.014 * $breathe)
     $angle = 0.8 * [math]::Sin($t * 2.0 * [math]::PI / 5.8)
     $lift = -0.7 * (0.5 + 0.5 * $breathe)
+  }
+
+  if ($script:PetIdleEnabled -and -not $script:PetPressed -and -not $script:PetWalkActive -and -not $script:PetPeekActive) {
+    if ($t -ge $script:PetNextBlinkAt) {
+      $script:PetBlinkUntil = $t + 0.12
+      $script:PetNextBlinkAt = $t + ((Get-Random -Minimum 260 -Maximum 620) / 100.0)
+    }
+    if ($t -lt $script:PetBlinkUntil) {
+      $scaleY = $scaleY * 0.962
+      $scaleX = $scaleX * 1.012
+    }
+    if (-not $script:PetNapActive -and $t -ge $script:PetNextTiltAt) {
+      $script:PetTiltAngle = if ((Get-Random -Minimum 0 -Maximum 2) -eq 0) { 6.5 } else { -6.5 }
+      $script:PetTiltUntil = $t + ((Get-Random -Minimum 140 -Maximum 260) / 100.0)
+      $script:PetNextTiltAt = $t + ((Get-Random -Minimum 700 -Maximum 1300) / 100.0)
+    }
+    if (-not $script:PetNapActive -and $t -lt $script:PetTiltUntil) {
+      $angle = $angle + $script:PetTiltAngle
+    }
+  }
+
+  if ($script:PetNapActive) {
+    $scaleX = $scaleX * 1.012
+    $scaleY = $scaleY * 0.945
+    $angle = $angle - 2.2
+    $lift = $lift + 2.0
+  }
+
+  if ($t -lt $script:PetSitUntil -and -not $script:PetWalkActive -and -not $script:PetPressed) {
+    $scaleX = $scaleX * 1.025
+    $scaleY = $scaleY * 0.925
+    $lift = $lift + 2.2
+  }
+
+  if ($script:PetWalkActive) {
+    $bob = [math]::Abs([math]::Sin($script:PetWalkPhase))
+    $scaleY = $scaleY * (1.0 + (0.024 * $bob))
+    $scaleX = $scaleX * (1.0 - (0.010 * $bob))
+    $angle = $angle + ($script:PetWalkDir * 1.8 * [math]::Sin($script:PetWalkPhase))
+    $lift = $lift - (1.5 * $bob)
+  }
+
+  $patAge = $t - $script:PetPatAt
+  if ($patAge -ge 0 -and $patAge -lt 0.36) {
+    $patP = $patAge / 0.36
+    $patS = [math]::Sin($patP * [math]::PI)
+    $scaleY = $scaleY * (1.0 - (0.065 * $patS))
+    $scaleX = $scaleX * (1.0 + (0.020 * $patS))
+    $lift = $lift + (1.8 * $patS)
+  }
+
+  if ($t -lt $script:PetCelebrateUntil) {
+    $lift = $lift - (2.6 * [math]::Abs([math]::Sin(($t - $script:PetCelebrateUntil) * 2.0 * [math]::PI * 1.6)))
   }
 
   $clickAge = $t - $script:PetClickAt
@@ -1291,17 +1837,19 @@ $script:PetFrameTimer.Add_Tick({
     }
   }
 
-  if ($script:PetChatterEnabled -and $t -gt $script:PetNextChatterAt -and $script:PetWindow.IsVisible -and -not $script:PetPressed -and $null -eq $script:PetMenuWindow -and $null -eq $script:PetSettingsWindow -and -not $script:PetBubbleWindow.IsVisible) {
+  if ($script:PetChatterEnabled -and -not $script:PetQuietNow -and -not $script:PetWalkActive -and -not $script:PetNapActive -and -not $script:PetPeekActive -and $t -gt $script:PetNextChatterAt -and $script:PetWindow.IsVisible -and -not $script:PetPressed -and $null -eq $script:PetMenuWindow -and $null -eq $script:PetSettingsWindow -and -not $script:PetBubbleWindow.IsVisible) {
     Show-PetSpeech -Category 'idleChatter'
     $script:PetNextChatterAt = $t + $script:PetIdleChatterAfter
   }
 })
 
 $window.Add_Loaded({
+  try { Update-PetQuietState } catch { }
   $script:PetFrameTimer.Start()
   $script:PetStateSyncTimer.Start()
   $script:PetDshStatusTimer.Start()
   $script:PetFullscreenTimer.Start()
+  $script:PetReminderTimer.Start()
   try { Initialize-PetTray } catch { }
   try { Update-PetTrayVisibility } catch { }
   Reset-PetChatterTimer
@@ -1315,6 +1863,10 @@ $script:PetDshStatusTimer.Add_Tick({ Sync-PetDshStatus })
 $script:PetFullscreenTimer = New-Object System.Windows.Threading.DispatcherTimer
 $script:PetFullscreenTimer.Interval = [TimeSpan]::FromMilliseconds(1200)
 $script:PetFullscreenTimer.Add_Tick({ Sync-PetFullscreenState })
+
+$script:PetReminderTimer = New-Object System.Windows.Threading.DispatcherTimer
+$script:PetReminderTimer.Interval = [TimeSpan]::FromSeconds(1)
+$script:PetReminderTimer.Add_Tick({ Update-PetLocalTimers })
 
 $parentTimer = New-Object System.Windows.Threading.DispatcherTimer
 $parentTimer.Interval = [TimeSpan]::FromSeconds(2)

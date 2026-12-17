@@ -21,7 +21,18 @@ $script:PetSettingsDshNotifyTrack = $null
 $script:PetSettingsDshNotifyKnob = $null
 $script:PetSettingsFullscreenTrack = $null
 $script:PetSettingsFullscreenKnob = $null
+$script:PetSettingsWalkTrack = $null
+$script:PetSettingsWalkKnob = $null
+$script:PetSettingsQuietTrack = $null
+$script:PetSettingsQuietKnob = $null
+$script:PetSettingsPomodoroTrack = $null
+$script:PetSettingsPomodoroKnob = $null
+$script:PetSettingsWaterTrack = $null
+$script:PetSettingsWaterKnob = $null
+$script:PetSettingsHourlyTrack = $null
+$script:PetSettingsHourlyKnob = $null
 $script:PetSettingsScaleButtons = @()
+$script:PetSettingsTextInputs = @{}
 
 $script:PetSettingsPanelBrush = New-PetBrush 250 25 31 47
 $script:PetSettingsCardBrush = New-PetBrush 168 16 22 36
@@ -63,6 +74,11 @@ function Update-PetSettingsControls {
   Set-PetToggleVisual -Track $script:PetSettingsDshStatusTrack -Knob $script:PetSettingsDshStatusKnob -On ([bool]$script:PetDshStatusEnabled)
   Set-PetToggleVisual -Track $script:PetSettingsDshNotifyTrack -Knob $script:PetSettingsDshNotifyKnob -On ([bool]$script:PetDshNotifyEnabled)
   Set-PetToggleVisual -Track $script:PetSettingsFullscreenTrack -Knob $script:PetSettingsFullscreenKnob -On ([bool]$script:PetAutoHideFullscreen)
+  Set-PetToggleVisual -Track $script:PetSettingsWalkTrack -Knob $script:PetSettingsWalkKnob -On ([bool]$script:PetWalkEnabled)
+  Set-PetToggleVisual -Track $script:PetSettingsQuietTrack -Knob $script:PetSettingsQuietKnob -On ([bool]$script:PetQuietHoursEnabled)
+  Set-PetToggleVisual -Track $script:PetSettingsPomodoroTrack -Knob $script:PetSettingsPomodoroKnob -On ([bool]$script:PetPomodoroEnabled)
+  Set-PetToggleVisual -Track $script:PetSettingsWaterTrack -Knob $script:PetSettingsWaterKnob -On ([bool]$script:PetWaterEnabled)
+  Set-PetToggleVisual -Track $script:PetSettingsHourlyTrack -Knob $script:PetSettingsHourlyKnob -On ([bool]$script:PetHourlyEnabled)
   foreach ($entry in $script:PetSettingsScaleButtons) {
     if ($null -eq $entry) { continue }
     if ([math]::Abs([double]$entry.Scale - [double]$script:PetScaleFactor) -lt 0.0001) {
@@ -75,7 +91,22 @@ function Update-PetSettingsControls {
       $entry.Label.Foreground = $script:PetPrimaryBrush
     }
   }
+  foreach ($kind in @($script:PetSettingsTextInputs.Keys)) {
+    $box = $script:PetSettingsTextInputs[$kind]
+    if ($null -eq $box -or $box.IsKeyboardFocusWithin) { continue }
+    $value = switch ($kind) {
+      'quietStart' { $script:PetQuietStart }
+      'quietEnd' { $script:PetQuietEnd }
+      'birthday' { $script:PetBirthday }
+      'pomodoroFocusMinutes' { [string]$script:PetPomodoroFocusMinutes }
+      'pomodoroBreakMinutes' { [string]$script:PetPomodoroBreakMinutes }
+      'waterIntervalMinutes' { [string]$script:PetWaterIntervalMinutes }
+      default { $null }
+    }
+    if ($null -ne $value) { $box.Text = [string]$value }
+  }
   try { Update-PetTrayVisibility } catch { }
+  try { Update-PetQuietState } catch { }
   try { Update-PetDshPresentation } catch { }
   try { Sync-PetFullscreenState } catch { }
 }
@@ -218,6 +249,117 @@ function New-PetValueText {
   $label.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Right
   $label.TextAlignment = [System.Windows.TextAlignment]::Right
   return $label
+}
+
+function Apply-PetSettingsTextInput {
+  param($Box)
+  if ($null -eq $Box) { return }
+  $kind = [string]$Box.Tag
+  $text = ([string]$Box.Text).Trim()
+  $changed = $false
+  switch ($kind) {
+    'quietStart' {
+      if ((Test-PetClockText -Text $text) -and $text -ne $script:PetQuietStart) { $script:PetQuietStart = $text; $changed = $true }
+      $Box.Text = $script:PetQuietStart
+    }
+    'quietEnd' {
+      if ((Test-PetClockText -Text $text) -and $text -ne $script:PetQuietEnd) { $script:PetQuietEnd = $text; $changed = $true }
+      $Box.Text = $script:PetQuietEnd
+    }
+    'birthday' {
+      if ((Test-PetBirthdayText -Text $text) -and $text -ne $script:PetBirthday) { $script:PetBirthday = $text; $changed = $true }
+      $Box.Text = $script:PetBirthday
+    }
+    'pomodoroFocusMinutes' {
+      $value = 0
+      if ([int]::TryParse($text, [ref]$value) -and $value -ge 1 -and $value -le 180 -and $value -ne $script:PetPomodoroFocusMinutes) {
+        $script:PetPomodoroFocusMinutes = $value
+        $changed = $true
+      }
+      $Box.Text = [string]$script:PetPomodoroFocusMinutes
+    }
+    'pomodoroBreakMinutes' {
+      $value = 0
+      if ([int]::TryParse($text, [ref]$value) -and $value -ge 1 -and $value -le 60 -and $value -ne $script:PetPomodoroBreakMinutes) {
+        $script:PetPomodoroBreakMinutes = $value
+        $changed = $true
+      }
+      $Box.Text = [string]$script:PetPomodoroBreakMinutes
+    }
+    'waterIntervalMinutes' {
+      $value = 0
+      if ([int]::TryParse($text, [ref]$value) -and $value -ge 5 -and $value -le 240 -and $value -ne $script:PetWaterIntervalMinutes) {
+        $script:PetWaterIntervalMinutes = $value
+        $changed = $true
+      }
+      $Box.Text = [string]$script:PetWaterIntervalMinutes
+    }
+  }
+  if ($changed) {
+    Save-PetState
+    Update-PetSettingsControls
+  }
+}
+
+function New-PetTextInput {
+  param([string]$Value, [string]$Kind, [double]$Width = 64.0)
+  $box = New-Object System.Windows.Controls.TextBox
+  $box.Text = $Value
+  $box.Tag = $Kind
+  $box.Width = $Width
+  $box.Height = 27
+  $box.FontFamily = $script:PetFontFamily
+  $box.FontSize = 12.5
+  $box.Foreground = $script:PetPrimaryBrush
+  $box.Background = $script:PetSettingsInputBrush
+  $box.BorderBrush = $script:PetSettingsButtonBorderBrush
+  $box.BorderThickness = [System.Windows.Thickness]::new(1)
+  $box.Padding = [System.Windows.Thickness]::new(5, 2, 5, 2)
+  $box.HorizontalContentAlignment = [System.Windows.HorizontalAlignment]::Center
+  $box.VerticalContentAlignment = [System.Windows.VerticalAlignment]::Center
+  $box.CaretBrush = $script:PetPrimaryBrush
+  $box.SelectionBrush = $script:PetSettingsAccentBrush
+  $box.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+  $box.Add_LostFocus({
+    param($sender, $eventArgs)
+    if ($null -ne $sender) { try { Apply-PetSettingsTextInput -Box $sender } catch { } }
+  })
+  $box.Add_KeyDown({
+    param($sender, $eventArgs)
+    if ($null -ne $eventArgs -and $eventArgs.Key -eq [System.Windows.Input.Key]::Enter) {
+      try { Apply-PetSettingsTextInput -Box $sender } catch { }
+      $eventArgs.Handled = $true
+    }
+  })
+  $script:PetSettingsTextInputs[$Kind] = $box
+  return $box
+}
+
+function New-PetTimeRangeInput {
+  $stack = New-Object System.Windows.Controls.StackPanel
+  $stack.Orientation = [System.Windows.Controls.Orientation]::Horizontal
+  $stack.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+  $startLabel = New-Object System.Windows.Controls.TextBlock
+  $startLabel.Text = '开始'
+  $startLabel.FontFamily = $script:PetFontFamily
+  $startLabel.FontSize = 12
+  $startLabel.Foreground = $script:PetSettingsTextSecondaryBrush
+  $startLabel.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+  $stack.Children.Add($startLabel) | Out-Null
+  $startBox = New-PetTextInput -Value $script:PetQuietStart -Kind 'quietStart' -Width 58
+  $startBox.Margin = [System.Windows.Thickness]::new(6, 0, 12, 0)
+  $stack.Children.Add($startBox) | Out-Null
+  $endLabel = New-Object System.Windows.Controls.TextBlock
+  $endLabel.Text = '结束'
+  $endLabel.FontFamily = $script:PetFontFamily
+  $endLabel.FontSize = 12
+  $endLabel.Foreground = $script:PetSettingsTextSecondaryBrush
+  $endLabel.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+  $stack.Children.Add($endLabel) | Out-Null
+  $endBox = New-PetTextInput -Value $script:PetQuietEnd -Kind 'quietEnd' -Width 58
+  $endBox.Margin = [System.Windows.Thickness]::new(6, 0, 0, 0)
+  $stack.Children.Add($endBox) | Out-Null
+  return $stack
 }
 
 function New-PetSettingsRow {
@@ -624,9 +766,18 @@ function Show-PetSettingsWindow {
     Update-PetSettingsControls
     if ($null -ne $eventArgs) { $eventArgs.Handled = $true }
   })
-  $rows.Children.Add((New-PetSettingsRow -Title '拖动时转向' -Description '拖动时按左右方向显示侧面，松手恢复原来的朝向；关闭后拖动不换图。' -Control $turnToggle.Track -Last $true)) | Out-Null
-  $rows = Add-PetSettingsGroup -Page $pageAppearance -Label '即将推出'
-  $rows.Children.Add((New-PetSettingsRow -Title '自动散步' -Description '空闲时在屏幕范围内随机走动，可随时关闭。' -Control (New-PetBadge) -Last $true)) | Out-Null
+  $rows.Children.Add((New-PetSettingsRow -Title '拖动时转向' -Description '拖动时按左右方向显示侧面，松手恢复原来的朝向；关闭后拖动不换图。' -Control $turnToggle.Track -Last $false)) | Out-Null
+  $walkToggle = New-PetToggleControl
+  $script:PetSettingsWalkTrack = $walkToggle.Track
+  $script:PetSettingsWalkKnob = $walkToggle.Knob
+  $walkToggle.Track.Add_MouseLeftButtonUp({
+    param($sender, $eventArgs)
+    $script:PetWalkEnabled = -not $script:PetWalkEnabled
+    Save-PetState
+    Update-PetSettingsControls
+    if ($null -ne $eventArgs) { $eventArgs.Handled = $true }
+  })
+  $rows.Children.Add((New-PetSettingsRow -Title '自动散步' -Description '空闲一段时间后，用侧面朝散步方向走几步、停一停；拖动、全屏、锁定或安静时段会暂停。' -Control $walkToggle.Track -Last $true)) | Out-Null
   $contentHost.Children.Add($pageAppearance) | Out-Null
   $script:PetSettingsPages += $pageAppearance
 
@@ -643,11 +794,67 @@ function Show-PetSettingsWindow {
     Update-PetSettingsControls
     if ($null -ne $eventArgs) { $eventArgs.Handled = $true }
   })
-  $rows.Children.Add((New-PetSettingsRow -Title '主动碎碎念' -Description '长时间无操作时偶尔主动冒一句，带冷却时间；关闭后只在你点击、拖动时说话。' -Control $chatterToggle.Track -Last $true)) | Out-Null
+  $rows.Children.Add((New-PetSettingsRow -Title '主动碎碎念' -Description '长时间无操作时偶尔主动冒一句，带冷却时间；关闭后只在你点击、拖动时说话。' -Control $chatterToggle.Track -Last $false)) | Out-Null
+  $birthdayBox = New-PetTextInput -Value $script:PetBirthday -Kind 'birthday' -Width 64
+  $birthdayBox.ToolTip = 'MM-DD（留空则不设置）'
+  $rows.Children.Add((New-PetSettingsRow -Title '生日' -Description '可选，填 MM-DD（如 08-16）；当天第一次显示桌宠时会有生日彩蛋。' -Control $birthdayBox -Last $true)) | Out-Null
   Add-PetSettingsNote -Page $pageInteraction -Text '本地台词已扩充：按时段问候、连点回应、拖动、复位都有不同台词；全部内容在本地，不联网、不调用模型。'
-  $rows = Add-PetSettingsGroup -Page $pageInteraction -Label '即将推出'
-  $rows.Children.Add((New-PetSettingsRow -Title '番茄钟与提醒' -Description '整点、喝水、专注计时，用气泡和 Q 弹提醒。' -Control (New-PetBadge) -Last $false)) | Out-Null
-  $rows.Children.Add((New-PetSettingsRow -Title '勿扰 / 安静时段' -Description '设定时间段内减少主动打扰。' -Control (New-PetBadge) -Last $true)) | Out-Null
+
+  $rows = Add-PetSettingsGroup -Page $pageInteraction -Label '勿扰 / 安静时段'
+  $quietToggle = New-PetToggleControl
+  $script:PetSettingsQuietTrack = $quietToggle.Track
+  $script:PetSettingsQuietKnob = $quietToggle.Knob
+  $quietToggle.Track.Add_MouseLeftButtonUp({
+    param($sender, $eventArgs)
+    $script:PetQuietHoursEnabled = -not $script:PetQuietHoursEnabled
+    Save-PetState
+    Update-PetSettingsControls
+    if ($null -ne $eventArgs) { $eventArgs.Handled = $true }
+  })
+  $rows.Children.Add((New-PetSettingsRow -Title '安静时段' -Description '时段内不主动说话、不散步，也不显示普通工作提醒；等待批准或回答的提醒仍会保留。' -Control $quietToggle.Track -Last $false)) | Out-Null
+  $rows.Children.Add((New-PetSettingsRow -Title '起止时间' -Description '24 小时制 HH:mm；开始与结束相同视为不启用。输入后按回车或移开焦点生效。' -Control (New-PetTimeRangeInput) -Last $true)) | Out-Null
+
+  $rows = Add-PetSettingsGroup -Page $pageInteraction -Label '专注与提醒'
+  $pomodoroToggle = New-PetToggleControl
+  $script:PetSettingsPomodoroTrack = $pomodoroToggle.Track
+  $script:PetSettingsPomodoroKnob = $pomodoroToggle.Knob
+  $pomodoroToggle.Track.Add_MouseLeftButtonUp({
+    param($sender, $eventArgs)
+    $script:PetPomodoroEnabled = -not $script:PetPomodoroEnabled
+    Save-PetState
+    Update-PetSettingsControls
+    if ($null -ne $eventArgs) { $eventArgs.Handled = $true }
+  })
+  $rows.Children.Add((New-PetSettingsRow -Title '番茄钟' -Description '开启后自动循环专注与休息；可在桌宠右键菜单暂停、继续或跳过当前阶段。' -Control $pomodoroToggle.Track -Last $false)) | Out-Null
+  $focusBox = New-PetTextInput -Value ([string]$script:PetPomodoroFocusMinutes) -Kind 'pomodoroFocusMinutes' -Width 56
+  $rows.Children.Add((New-PetSettingsRow -Title '专注时长' -Description '每轮专注的分钟数（1–180），按回车或移开焦点生效。' -Control $focusBox -Last $false)) | Out-Null
+  $breakBox = New-PetTextInput -Value ([string]$script:PetPomodoroBreakMinutes) -Kind 'pomodoroBreakMinutes' -Width 56
+  $rows.Children.Add((New-PetSettingsRow -Title '休息时长' -Description '每轮休息的分钟数（1–60），按回车或移开焦点生效。' -Control $breakBox -Last $false)) | Out-Null
+  $waterToggle = New-PetToggleControl
+  $script:PetSettingsWaterTrack = $waterToggle.Track
+  $script:PetSettingsWaterKnob = $waterToggle.Knob
+  $waterToggle.Track.Add_MouseLeftButtonUp({
+    param($sender, $eventArgs)
+    $script:PetWaterEnabled = -not $script:PetWaterEnabled
+    Save-PetState
+    Update-PetSettingsControls
+    if ($null -ne $eventArgs) { $eventArgs.Handled = $true }
+  })
+  $rows.Children.Add((New-PetSettingsRow -Title '喝水提醒' -Description '到时间用气泡和 Q 弹提醒你起来喝口水。' -Control $waterToggle.Track -Last $false)) | Out-Null
+  $waterBox = New-PetTextInput -Value ([string]$script:PetWaterIntervalMinutes) -Kind 'waterIntervalMinutes' -Width 56
+  $rows.Children.Add((New-PetSettingsRow -Title '喝水间隔' -Description '两次喝水提醒之间的分钟数（5–240），按回车或移开焦点生效。' -Control $waterBox -Last $false)) | Out-Null
+  $hourlyToggle = New-PetToggleControl
+  $script:PetSettingsHourlyTrack = $hourlyToggle.Track
+  $script:PetSettingsHourlyKnob = $hourlyToggle.Knob
+  $hourlyToggle.Track.Add_MouseLeftButtonUp({
+    param($sender, $eventArgs)
+    $script:PetHourlyEnabled = -not $script:PetHourlyEnabled
+    Save-PetState
+    Update-PetSettingsControls
+    if ($null -ne $eventArgs) { $eventArgs.Handled = $true }
+  })
+  $rows.Children.Add((New-PetSettingsRow -Title '整点报时' -Description '每个整点用气泡报一次时间。' -Control $hourlyToggle.Track -Last $true)) | Out-Null
+  Add-PetSettingsNote -Page $pageInteraction -Text '番茄钟、喝水、整点报时与节日问候都在本机运行，不联网、不调用模型。'
   $contentHost.Children.Add($pageInteraction) | Out-Null
   $script:PetSettingsPages += $pageInteraction
 
@@ -694,7 +901,7 @@ function Show-PetSettingsWindow {
 
   # ----- About and attribution -----
   $pageAbout = New-PetSettingsPage -Title '关于与署名'
-  $rows = Add-PetSettingsGroup -Page $pageAbout -Label '大肥鱼桌宠 · whale-pet 0.5.2'
+  $rows = Add-PetSettingsGroup -Page $pageAbout -Label '大肥鱼桌宠 · whale-pet 0.6.0'
   $rows.Children.Add((New-PetSettingsRow -Title '角色原作' -Description '「溟月」/ 鲸鱼娘' -Control (New-PetLinkValue -Value '上善无形' -LinkText 'B 站主页' -Url 'https://space.bilibili.com/4456176') -Last $false)) | Out-Null
   $rows.Children.Add((New-PetSettingsRow -Title 'DeepSeek 女仆鲸鱼娘二次设计' -Description '社区二创形象' -Control (New-PetLinkValue -Value 'ZipZipPipe' -LinkText 'B 站主页' -Url 'https://space.bilibili.com/4168597') -Last $false)) | Out-Null
   $rows.Children.Add((New-PetSettingsRow -Title '三视图素材来源' -Description '1190fasheqi/dafeiyu-pet · MIT' -Control (New-PetLinkValue -Value '1190fasheqi' -LinkText 'GitHub' -Url 'https://github.com/1190fasheqi/dafeiyu-pet') -Last $false)) | Out-Null
@@ -751,7 +958,18 @@ function Show-PetSettingsWindow {
     $script:PetSettingsDshNotifyKnob = $null
     $script:PetSettingsFullscreenTrack = $null
     $script:PetSettingsFullscreenKnob = $null
+    $script:PetSettingsWalkTrack = $null
+    $script:PetSettingsWalkKnob = $null
+    $script:PetSettingsQuietTrack = $null
+    $script:PetSettingsQuietKnob = $null
+    $script:PetSettingsPomodoroTrack = $null
+    $script:PetSettingsPomodoroKnob = $null
+    $script:PetSettingsWaterTrack = $null
+    $script:PetSettingsWaterKnob = $null
+    $script:PetSettingsHourlyTrack = $null
+    $script:PetSettingsHourlyKnob = $null
     $script:PetSettingsScaleButtons = @()
+    $script:PetSettingsTextInputs = @{}
     $script:PetSettingsNavItems = @()
     $script:PetSettingsPages = @()
     $script:PetSettingsCurrentPage = -1
@@ -810,6 +1028,23 @@ function Sync-ExternalPetState {
     if (Test-PetStateFieldChanged -Baseline $baseline -Current $state -Name 'dshStatusEnabled') { $script:PetDshStatusEnabled = [bool]$state.dshStatusEnabled }
     if (Test-PetStateFieldChanged -Baseline $baseline -Current $state -Name 'dshNotifyEnabled') { $script:PetDshNotifyEnabled = [bool]$state.dshNotifyEnabled }
     if (Test-PetStateFieldChanged -Baseline $baseline -Current $state -Name 'autoHideFullscreen') { $script:PetAutoHideFullscreen = [bool]$state.autoHideFullscreen }
+    if (Test-PetStateFieldChanged -Baseline $baseline -Current $state -Name 'walkEnabled') { $script:PetWalkEnabled = [bool]$state.walkEnabled }
+    if (Test-PetStateFieldChanged -Baseline $baseline -Current $state -Name 'quietHoursEnabled') { $script:PetQuietHoursEnabled = [bool]$state.quietHoursEnabled }
+    if ((Test-PetStateFieldChanged -Baseline $baseline -Current $state -Name 'quietStart') -and (Test-PetClockText -Text ([string]$state.quietStart))) { $script:PetQuietStart = [string]$state.quietStart }
+    if ((Test-PetStateFieldChanged -Baseline $baseline -Current $state -Name 'quietEnd') -and (Test-PetClockText -Text ([string]$state.quietEnd))) { $script:PetQuietEnd = [string]$state.quietEnd }
+    if (Test-PetStateFieldChanged -Baseline $baseline -Current $state -Name 'pomodoroEnabled') { $script:PetPomodoroEnabled = [bool]$state.pomodoroEnabled }
+    if (Test-PetStateFieldChanged -Baseline $baseline -Current $state -Name 'pomodoroFocusMinutes') {
+      try { $v = [int]$state.pomodoroFocusMinutes; if ($v -ge 1 -and $v -le 180) { $script:PetPomodoroFocusMinutes = $v } } catch { }
+    }
+    if (Test-PetStateFieldChanged -Baseline $baseline -Current $state -Name 'pomodoroBreakMinutes') {
+      try { $v = [int]$state.pomodoroBreakMinutes; if ($v -ge 1 -and $v -le 60) { $script:PetPomodoroBreakMinutes = $v } } catch { }
+    }
+    if (Test-PetStateFieldChanged -Baseline $baseline -Current $state -Name 'waterEnabled') { $script:PetWaterEnabled = [bool]$state.waterEnabled }
+    if (Test-PetStateFieldChanged -Baseline $baseline -Current $state -Name 'waterIntervalMinutes') {
+      try { $v = [int]$state.waterIntervalMinutes; if ($v -ge 5 -and $v -le 240) { $script:PetWaterIntervalMinutes = $v } } catch { }
+    }
+    if (Test-PetStateFieldChanged -Baseline $baseline -Current $state -Name 'hourlyEnabled') { $script:PetHourlyEnabled = [bool]$state.hourlyEnabled }
+    if ((Test-PetStateFieldChanged -Baseline $baseline -Current $state -Name 'birthday') -and (Test-PetBirthdayText -Text ([string]$state.birthday))) { $script:PetBirthday = [string]$state.birthday }
     if ((Test-PetStateFieldChanged -Baseline $baseline -Current $state -Name 'scale') -and ($names -contains 'scale')) {
       try {
         $sc = [double]$state.scale

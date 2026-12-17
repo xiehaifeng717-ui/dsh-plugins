@@ -1,5 +1,5 @@
 /**
- * Host half of whale-pet 0.5.2.
+ * Host half of whale-pet 0.6.0.
  *
  * Starts the Windows desktop-pet helper and exposes a small same-origin
  * settings API so the DSH-native settings section can share state with it.
@@ -26,9 +26,32 @@ const FOCUS_REQUEST_PATH = join(DATA_DIR, 'focus-request.json')
 const ROUTE_PREFIX = '/whale-pet'
 const SETTINGS_ROUTE = '/settings'
 const COMMANDS_ROUTE = '/commands'
-const STATE_VERSION = 4
+const STATE_VERSION = 5
 const SCALE_VALUES = [0.75, 1, 1.4]
 const DSH_TOGGLE_FIELDS = ['dshStatusEnabled', 'dshNotifyEnabled', 'autoHideFullscreen']
+const OTHER_BOOL_FIELDS = ['walkEnabled', 'quietHoursEnabled', 'pomodoroEnabled', 'waterEnabled', 'hourlyEnabled']
+const INT_SETTING_FIELDS = {
+  pomodoroFocusMinutes: [1, 180],
+  pomodoroBreakMinutes: [1, 60],
+  waterIntervalMinutes: [5, 240],
+}
+const TIME_SETTING_FIELDS = ['quietStart', 'quietEnd']
+const EXTRA_SETTING_FIELDS = [...OTHER_BOOL_FIELDS, ...Object.keys(INT_SETTING_FIELDS), ...TIME_SETTING_FIELDS, 'birthday']
+const SUPPORTED_SETTING_FIELDS = ['locked', 'idleEnabled', 'scale', 'turnOnDrag', 'chatterEnabled', 'trayEnabled', ...DSH_TOGGLE_FIELDS, ...EXTRA_SETTING_FIELDS, 'resetPosition']
+const CLOCK_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/
+const BIRTHDAY_PATTERN = /^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/
+
+function validInteger(value, min, max) {
+  return Number.isInteger(value) && value >= min && value <= max
+}
+
+function validBirthday(value) {
+  if (value === '') return true
+  if (typeof value !== 'string' || !BIRTHDAY_PATTERN.test(value)) return false
+  const [month, day] = value.split('-').map(Number)
+  const date = new Date(Date.UTC(2024, month - 1, day))
+  return date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+}
 
 function readRawState() {
   try {
@@ -52,6 +75,17 @@ function normalizedState(raw = readRawState()) {
     dshStatusEnabled: raw.dshStatusEnabled !== false,
     dshNotifyEnabled: raw.dshNotifyEnabled !== false,
     autoHideFullscreen: raw.autoHideFullscreen !== false,
+    walkEnabled: raw.walkEnabled !== false,
+    quietHoursEnabled: raw.quietHoursEnabled === true,
+    quietStart: typeof raw.quietStart === 'string' && CLOCK_PATTERN.test(raw.quietStart) ? raw.quietStart : '22:00',
+    quietEnd: typeof raw.quietEnd === 'string' && CLOCK_PATTERN.test(raw.quietEnd) ? raw.quietEnd : '08:00',
+    pomodoroEnabled: raw.pomodoroEnabled === true,
+    pomodoroFocusMinutes: validInteger(raw.pomodoroFocusMinutes, 1, 180) ? raw.pomodoroFocusMinutes : 25,
+    pomodoroBreakMinutes: validInteger(raw.pomodoroBreakMinutes, 1, 60) ? raw.pomodoroBreakMinutes : 5,
+    waterEnabled: raw.waterEnabled === true,
+    waterIntervalMinutes: validInteger(raw.waterIntervalMinutes, 5, 240) ? raw.waterIntervalMinutes : 45,
+    hourlyEnabled: raw.hourlyEnabled === true,
+    birthday: validBirthday(raw.birthday) ? raw.birthday : '',
   }
   if (Number.isFinite(raw.left)) out.left = raw.left
   if (Number.isFinite(raw.top)) out.top = raw.top
@@ -192,7 +226,7 @@ export function apply(ctx) {
             throw badRequest('body must be a JSON object')
           }
           for (const key of Object.keys(body)) {
-            if (!['locked', 'idleEnabled', 'scale', 'turnOnDrag', 'chatterEnabled', 'trayEnabled', ...DSH_TOGGLE_FIELDS, 'resetPosition'].includes(key)) {
+            if (!SUPPORTED_SETTING_FIELDS.includes(key)) {
               throw badRequest(`unknown field: ${key}`)
             }
           }
@@ -202,10 +236,23 @@ export function apply(ctx) {
           if ('idleEnabled' in body && typeof body.idleEnabled !== 'boolean') {
             throw badRequest('idleEnabled must be a boolean')
           }
-          for (const key of ['turnOnDrag', 'chatterEnabled', 'trayEnabled', ...DSH_TOGGLE_FIELDS]) {
+          for (const key of ['turnOnDrag', 'chatterEnabled', 'trayEnabled', ...DSH_TOGGLE_FIELDS, ...OTHER_BOOL_FIELDS]) {
             if (key in body && typeof body[key] !== 'boolean') {
               throw badRequest(`${key} must be a boolean`)
             }
+          }
+          for (const [key, [min, max]] of Object.entries(INT_SETTING_FIELDS)) {
+            if (key in body && !validInteger(body[key], min, max)) {
+              throw badRequest(`${key} must be an integer between ${min} and ${max}`)
+            }
+          }
+          for (const key of TIME_SETTING_FIELDS) {
+            if (key in body && (typeof body[key] !== 'string' || !CLOCK_PATTERN.test(body[key]))) {
+              throw badRequest(`${key} must use HH:mm format`)
+            }
+          }
+          if ('birthday' in body && !validBirthday(body.birthday)) {
+            throw badRequest('birthday must be empty or use MM-DD format')
           }
           if ('scale' in body && (!Number.isFinite(body.scale) || !SCALE_VALUES.includes(body.scale))) {
             throw badRequest('scale must be one of 0.75, 1, or 1.4')
@@ -213,7 +260,7 @@ export function apply(ctx) {
           if ('resetPosition' in body && body.resetPosition !== true) {
             throw badRequest('resetPosition must be true when supplied')
           }
-          if (!['locked', 'idleEnabled', 'scale', 'turnOnDrag', 'chatterEnabled', 'trayEnabled', ...DSH_TOGGLE_FIELDS, 'resetPosition'].some(key => key in body)) {
+          if (!SUPPORTED_SETTING_FIELDS.some(key => key in body)) {
             throw badRequest('no supported setting supplied')
           }
 
@@ -225,6 +272,9 @@ export function apply(ctx) {
           if ('chatterEnabled' in body) raw.chatterEnabled = body.chatterEnabled
           if ('trayEnabled' in body) raw.trayEnabled = body.trayEnabled
           for (const key of DSH_TOGGLE_FIELDS) {
+            if (key in body) raw[key] = body[key]
+          }
+          for (const key of EXTRA_SETTING_FIELDS) {
             if (key in body) raw[key] = body[key]
           }
           if (body.resetPosition === true) {

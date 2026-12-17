@@ -9,7 +9,6 @@ window.__ModuleLoader__.load({
       'section.title': '大肥鱼桌宠',
       'section.subtitle': '管理桌宠的行为、外观与 DSH 联动。',
       'group.general': '桌宠设置',
-      'group.upcoming': '接下来的功能',
       'group.about': '关于与署名',
       'loading': '正在读取桌宠设置…',
       'load.failed': '读取设置失败，稍后会重试。',
@@ -24,6 +23,8 @@ window.__ModuleLoader__.load({
       'group.appearance': '外观设置',
       'group.interaction': '互动设置',
       'group.dsh': 'DSH 联动',
+      'group.quiet': '勿扰 / 安静时段',
+      'group.timers': '专注与提醒',
       'scale.title': '尺寸档位',
       'scale.desc': '小 / 中 / 大三档，也可按住 Ctrl 在桌宠上滚动滚轮切换。',
       'scale.small': '小',
@@ -36,6 +37,30 @@ window.__ModuleLoader__.load({
       'chatter.title': '主动碎碎念',
       'chatter.desc': '长时间无操作时偶尔主动冒一句，带冷却时间；关闭后只在你点击、拖动时说话。',
       'interaction.note': '本地台词已扩充：按时段问候、连点回应、拖动、复位都有不同台词；全部内容在本地，不联网、不调用模型。',
+      'walk.title': '自动散步',
+      'walk.desc': '空闲一段时间后，用侧面朝散步方向走几步、停一停；拖动、全屏、锁定或安静时段会暂停。',
+      'birthday.title': '生日',
+      'birthday.desc': '可选，填 MM-DD（如 08-16）；当天第一次显示桌宠时会有生日彩蛋。',
+      'quiet.title': '安静时段',
+      'quiet.desc': '时段内不主动说话、不散步，也不显示普通工作提醒；等待批准或回答的提醒仍会保留。',
+      'quiet.time.title': '起止时间',
+      'quiet.time.desc': '24 小时制 HH:mm；开始与结束相同视为不启用。',
+      'quiet.start': '开始',
+      'quiet.end': '结束',
+      'pomodoro.title': '番茄钟',
+      'pomodoro.desc': '开启后自动循环专注与休息；可在桌宠右键菜单暂停、继续或跳过当前阶段。',
+      'pomodoro.focus.title': '专注时长',
+      'pomodoro.focus.desc': '每轮专注的分钟数（1–180）。',
+      'pomodoro.break.title': '休息时长',
+      'pomodoro.break.desc': '每轮休息的分钟数（1–60）。',
+      'water.title': '喝水提醒',
+      'water.desc': '到时间用气泡和 Q 弹提醒你起来喝口水。',
+      'water.interval.title': '喝水间隔',
+      'water.interval.desc': '两次喝水提醒之间的分钟数（5–240）。',
+      'hourly.title': '整点报时',
+      'hourly.desc': '每个整点用气泡报一次时间。',
+      'timer.note': '番茄钟、喝水、整点报时与节日问候都在本机运行，不联网、不调用模型。',
+      'unit.minutes': '分钟',
       'dshStatus.title': '工作状态提示',
       'dshStatus.desc': '在桌宠上显示思考、调用工具、等待批准等实时状态。',
       'dshNotify.title': '任务提醒',
@@ -43,13 +68,6 @@ window.__ModuleLoader__.load({
       'fullscreen.title': '全屏时自动隐藏',
       'fullscreen.desc': '看视频、玩游戏或全屏演示时暂时隐藏桌宠，退出全屏后自动恢复。',
       'dsh.note': '状态来自本机 DSH 会话事件，不上传、不调用模型。多会话同时运行时气泡会提示会话数量，并优先显示最近有活动的会话。',
-      'upcoming.walk.title': '自动散步',
-      'upcoming.walk.desc': '空闲时在屏幕范围内随机走动，可随时关闭。',
-      'upcoming.focus.title': '番茄钟与提醒',
-      'upcoming.focus.desc': '整点、喝水、专注计时，用气泡和 Q 弹提醒。',
-      'upcoming.quiet.title': '勿扰 / 安静时段',
-      'upcoming.quiet.desc': '设定时间段内减少主动打扰。',
-      'upcoming.badge': '即将推出',
       'about.role.title': '角色原作',
       'about.role.desc': '「溟月」/ 鲸鱼娘',
       'about.role.value': '上善无形',
@@ -77,7 +95,6 @@ window.__ModuleLoader__.load({
       'section.title': 'Whale pet',
       'section.subtitle': 'Manage the pet’s behavior, appearance, and DSH integration.',
       'group.general': 'Pet settings',
-      'group.upcoming': 'Coming next',
       'group.about': 'About and credits',
       'loading': 'Reading pet settings…',
       'load.failed': 'Could not read settings. Retrying shortly.',
@@ -92,6 +109,8 @@ window.__ModuleLoader__.load({
       'group.appearance': 'Appearance settings',
       'group.interaction': 'Interaction settings',
       'group.dsh': 'DSH integration',
+      'group.quiet': 'Quiet hours',
+      'group.timers': 'Focus and reminders',
       'scale.title': 'Size preset',
       'scale.desc': 'Small, medium, or large; alternatively hold Ctrl and scroll the mouse wheel over the pet.',
       'scale.small': 'Small',
@@ -104,6 +123,30 @@ window.__ModuleLoader__.load({
       'chatter.title': 'Idle chatter',
       'chatter.desc': 'Occasionally says a line when you have been away for a while, with a cooldown. When off, the pet only reacts to your clicks and drags.',
       'interaction.note': 'Local lines are expanded: time-of-day greetings, repeated-click replies, drag and reset reactions all draw from the local library. No network or model calls.',
+      'walk.title': 'Automatic walking',
+      'walk.desc': 'After some idle time, walks a few steps in the facing direction using the side view, then rests. Dragging, fullscreen, lock, and quiet hours pause it.',
+      'birthday.title': 'Birthday',
+      'birthday.desc': 'Optional, MM-DD (for example 08-16). The pet greets you with a birthday surprise the first time it appears that day.',
+      'quiet.title': 'Quiet hours',
+      'quiet.desc': 'During this window the pet stays silent, does not walk, and hides ordinary work notifications. Waiting-for-approval or answer reminders are kept.',
+      'quiet.time.title': 'Start and end',
+      'quiet.time.desc': '24-hour HH:mm. Equal start and end means quiet hours are off.',
+      'quiet.start': 'Start',
+      'quiet.end': 'End',
+      'pomodoro.title': 'Pomodoro',
+      'pomodoro.desc': 'Automatically cycles focus and break sessions. Pause, resume, or skip the current phase from the pet’s context menu.',
+      'pomodoro.focus.title': 'Focus length',
+      'pomodoro.focus.desc': 'Minutes for each focus phase (1–180).',
+      'pomodoro.break.title': 'Break length',
+      'pomodoro.break.desc': 'Minutes for each break phase (1–60).',
+      'water.title': 'Water reminder',
+      'water.desc': 'Reminds you to get up and drink some water with a bubble and a bounce.',
+      'water.interval.title': 'Water interval',
+      'water.interval.desc': 'Minutes between water reminders (5–240).',
+      'hourly.title': 'Hourly chime',
+      'hourly.desc': 'Announces the time with a bubble at the top of every hour.',
+      'timer.note': 'Pomodoro, water reminders, hourly chimes, and holiday greetings run locally. Nothing is uploaded and no model is called.',
+      'unit.minutes': 'min',
       'dshStatus.title': 'Work status bubbles',
       'dshStatus.desc': 'Shows real-time thinking, tool use, waiting for approval, and other live states on the pet.',
       'dshNotify.title': 'Task notifications',
@@ -111,13 +154,6 @@ window.__ModuleLoader__.load({
       'fullscreen.title': 'Hide in fullscreen',
       'fullscreen.desc': 'Temporarily hides the pet while watching video, playing games, or presenting fullscreen, then restores it afterwards.',
       'dsh.note': 'States come from local DSH session events. Nothing is uploaded and no model is called. With several sessions running, bubbles show how many there are and prioritize the most recently active session.',
-      'upcoming.walk.title': 'Automatic walking',
-      'upcoming.walk.desc': 'Wanders around inside the screen when idle; can be switched off at any time.',
-      'upcoming.focus.title': 'Focus timer and reminders',
-      'upcoming.focus.desc': 'Hourly chimes, water reminders, and a focus timer delivered with bubbles and a bounce.',
-      'upcoming.quiet.title': 'Quiet hours',
-      'upcoming.quiet.desc': 'Reduces proactive interruptions during a chosen time window.',
-      'upcoming.badge': 'Coming soon',
       'about.role.title': 'Original character',
       'about.role.desc': '“Mingyue” / whale girl',
       'about.role.value': '上善无形',
@@ -155,6 +191,15 @@ window.__ModuleLoader__.load({
 .dwp-row-control{display:flex;align-items:center;flex-shrink:0;gap:8px}
 .dwp-row-value{font-size:12.5px;line-height:18px;color:var(--dsw-alias-label-primary,#f4f5fa);text-align:right;white-space:nowrap}
 .dwp-segments{display:inline-flex;align-items:center;gap:4px}
+.dwp-input{appearance:none;box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2,rgba(255,255,255,.18));background:var(--dsw-alias-bg-layer-2,rgba(48,56,76,.88));color:var(--dsw-alias-label-primary,#f4f5fa);border-radius:8px;padding:5px 7px;font-family:inherit;font-size:12.5px;line-height:18px;height:30px;color-scheme:dark}
+.dwp-input[type="time"]{width:104px}
+.dwp-input[type="number"]{width:64px}
+.dwp-input[type="text"]{width:78px}
+.dwp-input::placeholder{color:var(--dsw-alias-label-secondary,#aab1c4);opacity:.7}
+.dwp-input:focus{outline:2px solid var(--dsw-alias-brand-primary,#79c4ff);outline-offset:1px}
+.dwp-input:disabled{opacity:.55;cursor:default}
+.dwp-time-range{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.dwp-unit{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary,#aab1c4)}
 .dwp-segment{appearance:none;border:1px solid var(--dsw-alias-border-l2,rgba(255,255,255,.18));background:var(--dsw-alias-bg-layer-2,rgba(48,56,76,.88));color:var(--dsw-alias-label-primary,#f4f5fa);border-radius:8px;padding:5px 11px;font-family:inherit;font-size:12.5px;line-height:18px;cursor:pointer;white-space:nowrap}
 .dwp-segment:hover:not(:disabled){filter:brightness(1.14)}
 .dwp-segment.is-active{background:var(--dsw-alias-brand-primary,#4f93a8);border-color:transparent;color:#fff}
@@ -231,6 +276,27 @@ window.__ModuleLoader__.load({
             onClick: () => { if (!props.disabled && !active) props.onChange(option.value) },
           }, option.label)
         }))
+    }
+
+    function TextCommitInput(props) {
+      return h('input', {
+        key: String(props.value),
+        type: props.type || 'text',
+        defaultValue: props.value,
+        placeholder: props.placeholder,
+        min: props.min,
+        max: props.max,
+        step: props.step,
+        disabled: props.disabled,
+        className: 'dwp-input',
+        'aria-label': props.label,
+        onKeyDown: event => { if (event.key === 'Enter') event.currentTarget.blur() },
+        onBlur: event => {
+          const input = event.currentTarget
+          const accepted = props.onCommit(input.value)
+          if (!accepted) input.value = String(props.value)
+        },
+      })
     }
 
     function WhalePetSettings(props) {
@@ -347,6 +413,32 @@ window.__ModuleLoader__.load({
         }
       }
 
+      const commitTime = (key, raw) => {
+        const value = String(raw || '').trim()
+        if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) return false
+        if (value !== state[key]) update({ [key]: value }, key)
+        return true
+      }
+
+      const commitInteger = (key, raw, min, max) => {
+        const value = Number(raw)
+        if (!Number.isInteger(value) || value < min || value > max) return false
+        if (value !== state[key]) update({ [key]: value }, key)
+        return true
+      }
+
+      const commitBirthday = raw => {
+        const value = String(raw || '').trim()
+        if (value !== '') {
+          if (!/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(value)) return false
+          const [month, day] = value.split('-').map(Number)
+          const date = new Date(Date.UTC(2024, month - 1, day))
+          if (date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return false
+        }
+        if (value !== (state.birthday || '')) update({ birthday: value }, 'birthday')
+        return true
+      }
+
       const title = h('h2', { className: 'dwp-title' }, t('section.title'))
       const subtitle = h('p', { className: 'dwp-subtitle' }, t('section.subtitle'))
 
@@ -360,7 +452,6 @@ window.__ModuleLoader__.load({
           h('div', { className: 'dwp-card' }, h('div', { className: 'dwp-loading' }, t('loading'))))
       }
 
-      const upcoming = ['walk', 'focus', 'quiet']
       const aboutRows = ['role', 'design', 'asset', 'license', 'code']
       const scaleOptions = [
         { value: 0.75, label: t('scale.small') },
@@ -432,12 +523,23 @@ window.__ModuleLoader__.load({
           h(SettingRow, {
             title: t('turn.title'),
             desc: t('turn.desc'),
-            last: true,
+            last: false,
             control: h(Toggle, {
               checked: state.turnOnDrag !== false,
               disabled: !!busy,
               label: t('turn.title'),
               onChange: value => { update({ turnOnDrag: value }, 'turnOnDrag') },
+            }),
+          }),
+          h(SettingRow, {
+            title: t('walk.title'),
+            desc: t('walk.desc'),
+            last: true,
+            control: h(Toggle, {
+              checked: state.walkEnabled !== false,
+              disabled: !!busy,
+              label: t('walk.title'),
+              onChange: value => { update({ walkEnabled: value }, 'walkEnabled') },
             }),
           })),
         h('div', { className: 'dwp-group-label' }, t('group.interaction')),
@@ -445,15 +547,150 @@ window.__ModuleLoader__.load({
           h(SettingRow, {
             title: t('chatter.title'),
             desc: t('chatter.desc'),
-            last: true,
+            last: false,
             control: h(Toggle, {
               checked: state.chatterEnabled !== false,
               disabled: !!busy,
               label: t('chatter.title'),
               onChange: value => { update({ chatterEnabled: value }, 'chatterEnabled') },
             }),
+          }),
+          h(SettingRow, {
+            title: t('birthday.title'),
+            desc: t('birthday.desc'),
+            last: true,
+            control: h(TextCommitInput, {
+              type: 'text',
+              value: state.birthday || '',
+              placeholder: 'MM-DD',
+              label: t('birthday.title'),
+              disabled: !!busy,
+              onCommit: commitBirthday,
+            }),
           })),
         h('p', { className: 'dwp-note' }, t('interaction.note')),
+        h('div', { className: 'dwp-group-label' }, t('group.quiet')),
+        h('div', { className: 'dwp-card' },
+          h(SettingRow, {
+            title: t('quiet.title'),
+            desc: t('quiet.desc'),
+            last: false,
+            control: h(Toggle, {
+              checked: state.quietHoursEnabled === true,
+              disabled: !!busy,
+              label: t('quiet.title'),
+              onChange: value => { update({ quietHoursEnabled: value }, 'quietHoursEnabled') },
+            }),
+          }),
+          h(SettingRow, {
+            title: t('quiet.time.title'),
+            desc: t('quiet.time.desc'),
+            last: true,
+            control: h('div', { className: 'dwp-time-range' },
+              h('span', { className: 'dwp-unit' }, t('quiet.start')),
+              h(TextCommitInput, {
+                type: 'time',
+                value: state.quietStart || '22:00',
+                label: t('quiet.start'),
+                disabled: !!busy,
+                onCommit: raw => commitTime('quietStart', raw),
+              }),
+              h('span', { className: 'dwp-unit' }, t('quiet.end')),
+              h(TextCommitInput, {
+                type: 'time',
+                value: state.quietEnd || '08:00',
+                label: t('quiet.end'),
+                disabled: !!busy,
+                onCommit: raw => commitTime('quietEnd', raw),
+              })),
+          })),
+        h('div', { className: 'dwp-group-label' }, t('group.timers')),
+        h('div', { className: 'dwp-card' },
+          h(SettingRow, {
+            title: t('pomodoro.title'),
+            desc: t('pomodoro.desc'),
+            last: false,
+            control: h(Toggle, {
+              checked: state.pomodoroEnabled === true,
+              disabled: !!busy,
+              label: t('pomodoro.title'),
+              onChange: value => { update({ pomodoroEnabled: value }, 'pomodoroEnabled') },
+            }),
+          }),
+          h(SettingRow, {
+            title: t('pomodoro.focus.title'),
+            desc: t('pomodoro.focus.desc'),
+            last: false,
+            control: h('div', { className: 'dwp-time-range' },
+              h(TextCommitInput, {
+                type: 'number',
+                value: String(state.pomodoroFocusMinutes ?? 25),
+                min: 1,
+                max: 180,
+                step: 1,
+                label: t('pomodoro.focus.title'),
+                disabled: !!busy,
+                onCommit: raw => commitInteger('pomodoroFocusMinutes', raw, 1, 180),
+              }),
+              h('span', { className: 'dwp-unit' }, t('unit.minutes'))),
+          }),
+          h(SettingRow, {
+            title: t('pomodoro.break.title'),
+            desc: t('pomodoro.break.desc'),
+            last: false,
+            control: h('div', { className: 'dwp-time-range' },
+              h(TextCommitInput, {
+                type: 'number',
+                value: String(state.pomodoroBreakMinutes ?? 5),
+                min: 1,
+                max: 60,
+                step: 1,
+                label: t('pomodoro.break.title'),
+                disabled: !!busy,
+                onCommit: raw => commitInteger('pomodoroBreakMinutes', raw, 1, 60),
+              }),
+              h('span', { className: 'dwp-unit' }, t('unit.minutes'))),
+          }),
+          h(SettingRow, {
+            title: t('water.title'),
+            desc: t('water.desc'),
+            last: false,
+            control: h(Toggle, {
+              checked: state.waterEnabled === true,
+              disabled: !!busy,
+              label: t('water.title'),
+              onChange: value => { update({ waterEnabled: value }, 'waterEnabled') },
+            }),
+          }),
+          h(SettingRow, {
+            title: t('water.interval.title'),
+            desc: t('water.interval.desc'),
+            last: false,
+            control: h('div', { className: 'dwp-time-range' },
+              h(TextCommitInput, {
+                type: 'number',
+                value: String(state.waterIntervalMinutes ?? 45),
+                min: 5,
+                max: 240,
+                step: 1,
+                label: t('water.interval.title'),
+                disabled: !!busy,
+                onCommit: raw => commitInteger('waterIntervalMinutes', raw, 5, 240),
+              }),
+              h('span', { className: 'dwp-unit' }, t('unit.minutes'))),
+          }),
+          h(SettingRow, {
+            title: t('hourly.title'),
+            desc: t('hourly.desc'),
+            last: true,
+            control: h(Toggle, {
+              checked: state.hourlyEnabled === true,
+              disabled: !!busy,
+              label: t('hourly.title'),
+              onChange: value => { update({ hourlyEnabled: value }, 'hourlyEnabled') },
+            }),
+          })),
+        h('p', { className: 'dwp-note' }, t('timer.note')),
         h('div', { className: 'dwp-group-label' }, t('group.dsh')),
         h('div', { className: 'dwp-card' },
           h(SettingRow, {
@@ -488,15 +725,6 @@ window.__ModuleLoader__.load({
             }),
           })),
         h('p', { className: 'dwp-note' }, t('dsh.note')),
-        h('div', { className: 'dwp-group-label' }, t('group.upcoming')),
-        h('div', { className: 'dwp-card' },
-          ...upcoming.map((key, index) => h(SettingRow, {
-            key,
-            title: t(`upcoming.${key}.title`),
-            desc: t(`upcoming.${key}.desc`),
-            last: index === upcoming.length - 1,
-            control: h('span', { className: 'dwp-badge' }, t('upcoming.badge')),
-          }))),
         h('div', { className: 'dwp-group-label' }, t('group.about')),
         h('div', { className: 'dwp-card' },
           ...aboutRows.map(key => h(SettingRow, {
