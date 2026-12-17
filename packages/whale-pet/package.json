@@ -1,9 +1,9 @@
 {
   "name": "@xiehaifeng717-ui/whale-pet",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
-  "description": "A Windows whale-girl desktop pet with three-view turning, size presets, local dialogue, auto-walk, quiet hours, pomodoro/water/hourly reminders, small idle actions, holiday and birthday greetings, a system tray icon, and live DSH status/reminder bubbles.",
+  "description": "A Windows whale-girl desktop pet with three-view turning, size presets, local dialogue, auto-walk, quiet hours, pomodoro/water/hourly reminders, small idle actions, holiday and birthday greetings, drag inertia and bounce, local DSH alert sounds, a system tray icon, and live DSH status/reminder bubbles.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -25,7 +25,8 @@
     "runtime/*.ps1",
     "locale/*.json",
     "icon.svg",
-    "assets/character/**"
+    "assets/character/**",
+    "assets/sounds/**"
   ],
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },

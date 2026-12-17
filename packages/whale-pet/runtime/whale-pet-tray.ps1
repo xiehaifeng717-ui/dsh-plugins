@@ -97,6 +97,7 @@ function Update-PetVisibility {
   } else {
     if (-not $script:PetWindow.IsVisible) { return }
     if ($script:PetWalkActive) { try { Stop-PetWalk -SavePosition $true } catch { } }
+    if ($script:PetGlideActive) { try { Stop-PetGlide -SavePosition $true } catch { } }
     if ($script:PetPeekActive) { try { Stop-PetEdgePeek } catch { } }
     $script:PetDshShownKey = ''
     Hide-PetSpeech

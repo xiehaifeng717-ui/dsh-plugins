@@ -19,6 +19,8 @@ $script:PetSettingsDshStatusTrack = $null
 $script:PetSettingsDshStatusKnob = $null
 $script:PetSettingsDshNotifyTrack = $null
 $script:PetSettingsDshNotifyKnob = $null
+$script:PetSettingsDshSoundTrack = $null
+$script:PetSettingsDshSoundKnob = $null
 $script:PetSettingsFullscreenTrack = $null
 $script:PetSettingsFullscreenKnob = $null
 $script:PetSettingsWalkTrack = $null
@@ -73,6 +75,7 @@ function Update-PetSettingsControls {
   Set-PetToggleVisual -Track $script:PetSettingsTrayTrack -Knob $script:PetSettingsTrayKnob -On ([bool]$script:PetTrayEnabled)
   Set-PetToggleVisual -Track $script:PetSettingsDshStatusTrack -Knob $script:PetSettingsDshStatusKnob -On ([bool]$script:PetDshStatusEnabled)
   Set-PetToggleVisual -Track $script:PetSettingsDshNotifyTrack -Knob $script:PetSettingsDshNotifyKnob -On ([bool]$script:PetDshNotifyEnabled)
+  Set-PetToggleVisual -Track $script:PetSettingsDshSoundTrack -Knob $script:PetSettingsDshSoundKnob -On ([bool]$script:PetDshSoundEnabled)
   Set-PetToggleVisual -Track $script:PetSettingsFullscreenTrack -Knob $script:PetSettingsFullscreenKnob -On ([bool]$script:PetAutoHideFullscreen)
   Set-PetToggleVisual -Track $script:PetSettingsWalkTrack -Knob $script:PetSettingsWalkKnob -On ([bool]$script:PetWalkEnabled)
   Set-PetToggleVisual -Track $script:PetSettingsQuietTrack -Knob $script:PetSettingsQuietKnob -On ([bool]$script:PetQuietHoursEnabled)
@@ -882,7 +885,18 @@ function Show-PetSettingsWindow {
     Update-PetSettingsControls
     if ($null -ne $eventArgs) { $eventArgs.Handled = $true }
   })
-  $rows.Children.Add((New-PetSettingsRow -Title '任务提醒' -Description '任务完成、出错或需要你确认时提醒；点击提醒气泡可回到对应会话。' -Control $dshNotifyToggle.Track -Last $true)) | Out-Null
+  $rows.Children.Add((New-PetSettingsRow -Title '任务提醒' -Description '任务完成、出错或需要你确认时提醒；点击提醒气泡可回到对应会话。' -Control $dshNotifyToggle.Track -Last $false)) | Out-Null
+  $dshSoundToggle = New-PetToggleControl
+  $script:PetSettingsDshSoundTrack = $dshSoundToggle.Track
+  $script:PetSettingsDshSoundKnob = $dshSoundToggle.Knob
+  $dshSoundToggle.Track.Add_MouseLeftButtonUp({
+    param($sender, $eventArgs)
+    $script:PetDshSoundEnabled = -not $script:PetDshSoundEnabled
+    Save-PetState
+    Update-PetSettingsControls
+    if ($null -ne $eventArgs) { $eventArgs.Handled = $true }
+  })
+  $rows.Children.Add((New-PetSettingsRow -Title '任务提示音' -Description 'DSH 任务完成、出错或等待批准/回答时播放一个本机短音效；整点、喝水等本地提醒不发声。' -Control $dshSoundToggle.Track -Last $true)) | Out-Null
   $rows = Add-PetSettingsGroup -Page $pageDsh -Label '桌面行为'
   $fullscreenToggle = New-PetToggleControl
   $script:PetSettingsFullscreenTrack = $fullscreenToggle.Track
@@ -901,7 +915,7 @@ function Show-PetSettingsWindow {
 
   # ----- About and attribution -----
   $pageAbout = New-PetSettingsPage -Title '关于与署名'
-  $rows = Add-PetSettingsGroup -Page $pageAbout -Label '大肥鱼桌宠 · whale-pet 0.6.0'
+  $rows = Add-PetSettingsGroup -Page $pageAbout -Label '大肥鱼桌宠 · whale-pet 0.7.0'
   $rows.Children.Add((New-PetSettingsRow -Title '角色原作' -Description '「溟月」/ 鲸鱼娘' -Control (New-PetLinkValue -Value '上善无形' -LinkText 'B 站主页' -Url 'https://space.bilibili.com/4456176') -Last $false)) | Out-Null
   $rows.Children.Add((New-PetSettingsRow -Title 'DeepSeek 女仆鲸鱼娘二次设计' -Description '社区二创形象' -Control (New-PetLinkValue -Value 'ZipZipPipe' -LinkText 'B 站主页' -Url 'https://space.bilibili.com/4168597') -Last $false)) | Out-Null
   $rows.Children.Add((New-PetSettingsRow -Title '三视图素材来源' -Description '1190fasheqi/dafeiyu-pet · MIT' -Control (New-PetLinkValue -Value '1190fasheqi' -LinkText 'GitHub' -Url 'https://github.com/1190fasheqi/dafeiyu-pet') -Last $false)) | Out-Null
@@ -956,6 +970,8 @@ function Show-PetSettingsWindow {
     $script:PetSettingsDshStatusKnob = $null
     $script:PetSettingsDshNotifyTrack = $null
     $script:PetSettingsDshNotifyKnob = $null
+    $script:PetSettingsDshSoundTrack = $null
+    $script:PetSettingsDshSoundKnob = $null
     $script:PetSettingsFullscreenTrack = $null
     $script:PetSettingsFullscreenKnob = $null
     $script:PetSettingsWalkTrack = $null
@@ -1027,6 +1043,7 @@ function Sync-ExternalPetState {
     if (Test-PetStateFieldChanged -Baseline $baseline -Current $state -Name 'trayEnabled') { $script:PetTrayEnabled = [bool]$state.trayEnabled }
     if (Test-PetStateFieldChanged -Baseline $baseline -Current $state -Name 'dshStatusEnabled') { $script:PetDshStatusEnabled = [bool]$state.dshStatusEnabled }
     if (Test-PetStateFieldChanged -Baseline $baseline -Current $state -Name 'dshNotifyEnabled') { $script:PetDshNotifyEnabled = [bool]$state.dshNotifyEnabled }
+    if (Test-PetStateFieldChanged -Baseline $baseline -Current $state -Name 'dshSoundEnabled') { $script:PetDshSoundEnabled = [bool]$state.dshSoundEnabled }
     if (Test-PetStateFieldChanged -Baseline $baseline -Current $state -Name 'autoHideFullscreen') { $script:PetAutoHideFullscreen = [bool]$state.autoHideFullscreen }
     if (Test-PetStateFieldChanged -Baseline $baseline -Current $state -Name 'walkEnabled') { $script:PetWalkEnabled = [bool]$state.walkEnabled }
     if (Test-PetStateFieldChanged -Baseline $baseline -Current $state -Name 'quietHoursEnabled') { $script:PetQuietHoursEnabled = [bool]$state.quietHoursEnabled }

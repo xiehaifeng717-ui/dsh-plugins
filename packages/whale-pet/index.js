@@ -1,5 +1,5 @@
 /**
- * Host half of whale-pet 0.6.0.
+ * Host half of whale-pet 0.7.0.
  *
  * Starts the Windows desktop-pet helper and exposes a small same-origin
  * settings API so the DSH-native settings section can share state with it.
@@ -26,9 +26,9 @@ const FOCUS_REQUEST_PATH = join(DATA_DIR, 'focus-request.json')
 const ROUTE_PREFIX = '/whale-pet'
 const SETTINGS_ROUTE = '/settings'
 const COMMANDS_ROUTE = '/commands'
-const STATE_VERSION = 5
+const STATE_VERSION = 6
 const SCALE_VALUES = [0.75, 1, 1.4]
-const DSH_TOGGLE_FIELDS = ['dshStatusEnabled', 'dshNotifyEnabled', 'autoHideFullscreen']
+const DSH_TOGGLE_FIELDS = ['dshStatusEnabled', 'dshNotifyEnabled', 'dshSoundEnabled', 'autoHideFullscreen']
 const OTHER_BOOL_FIELDS = ['walkEnabled', 'quietHoursEnabled', 'pomodoroEnabled', 'waterEnabled', 'hourlyEnabled']
 const INT_SETTING_FIELDS = {
   pomodoroFocusMinutes: [1, 180],
@@ -74,6 +74,7 @@ function normalizedState(raw = readRawState()) {
     trayEnabled: raw.trayEnabled !== false,
     dshStatusEnabled: raw.dshStatusEnabled !== false,
     dshNotifyEnabled: raw.dshNotifyEnabled !== false,
+    dshSoundEnabled: raw.dshSoundEnabled !== false,
     autoHideFullscreen: raw.autoHideFullscreen !== false,
     walkEnabled: raw.walkEnabled !== false,
     quietHoursEnabled: raw.quietHoursEnabled === true,

@@ -114,9 +114,30 @@ $script:PetDragStartLeft = 0.0
 $script:PetDragStartTop = 0.0
 $script:PetDragSpoken = $false
 $script:PetActuallyMoved = $false
+$script:PetDragLastLeft = 0.0
+$script:PetDragLastTop = 0.0
+$script:PetDragLastMoveTime = 0.0
+$script:PetDragVelX = 0.0
+$script:PetDragVelY = 0.0
+$script:PetDragShakeDir = 0
+$script:PetDragShakeCount = 0
+$script:PetDragShakeLastAt = 0.0
+$script:PetDragShakeDizzy = $false
+$script:PetGlideActive = $false
+$script:PetGlideVX = 0.0
+$script:PetGlideVY = 0.0
+$script:PetGlideSince = 0.0
+$script:PetGlidePreOrientation = 'front'
+$script:PetGlidePreFacingLeft = $false
+$script:PetLandAt = -100.0
+$script:PetDizzyUntil = 0.0
 $script:PetStatusPath = $StatusPath
 $script:PetDshStatusEnabled = $true
 $script:PetDshNotifyEnabled = $true
+$script:PetDshSoundEnabled = $true
+$script:PetDshLastAlertSoundId = ''
+$script:PetActiveSoundPlayer = $null
+$script:PetSoundsDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'assets\sounds'
 $script:PetAutoHideFullscreen = $true
 $script:PetDshStatusRevision = -1.0
 $script:PetDshStatusSnapshot = $null
@@ -418,6 +439,7 @@ function Set-PetScale {
   if (-not ($Factor -eq 0.75 -or $Factor -eq 1 -or $Factor -eq 1.4)) { return }
   if ([math]::Abs($Factor - $script:PetScaleFactor) -lt 0.0001) { return }
   if ($script:PetWalkActive) { try { Stop-PetWalk -SavePosition $false } catch { } }
+  if ($script:PetGlideActive) { try { Stop-PetGlide -SavePosition $false } catch { } }
   if ($script:PetPeekActive) { try { Stop-PetEdgePeek } catch { } }
   $oldLeft = $script:PetWindow.Left
   $oldTop = $script:PetWindow.Top
@@ -458,6 +480,7 @@ function Load-PetState {
     if ($names -contains 'trayEnabled') { $script:PetTrayEnabled = [bool]$state.trayEnabled }
     if ($names -contains 'dshStatusEnabled') { $script:PetDshStatusEnabled = [bool]$state.dshStatusEnabled }
     if ($names -contains 'dshNotifyEnabled') { $script:PetDshNotifyEnabled = [bool]$state.dshNotifyEnabled }
+    if ($names -contains 'dshSoundEnabled') { $script:PetDshSoundEnabled = [bool]$state.dshSoundEnabled }
     if ($names -contains 'autoHideFullscreen') { $script:PetAutoHideFullscreen = [bool]$state.autoHideFullscreen }
     if ($names -contains 'walkEnabled') { $script:PetWalkEnabled = [bool]$state.walkEnabled }
     if ($names -contains 'quietHoursEnabled') { $script:PetQuietHoursEnabled = [bool]$state.quietHoursEnabled }
@@ -504,7 +527,7 @@ function Save-PetState {
       New-Item -ItemType Directory -Path $dir -Force | Out-Null
     }
     $payload = [ordered]@{
-      version = 5
+      version = 6
       left = [math]::Round($script:PetWindow.Left, 2)
       top = [math]::Round($script:PetWindow.Top, 2)
       locked = [bool]$script:PetLocked
@@ -515,6 +538,7 @@ function Save-PetState {
       trayEnabled = [bool]$script:PetTrayEnabled
       dshStatusEnabled = [bool]$script:PetDshStatusEnabled
       dshNotifyEnabled = [bool]$script:PetDshNotifyEnabled
+      dshSoundEnabled = [bool]$script:PetDshSoundEnabled
       autoHideFullscreen = [bool]$script:PetAutoHideFullscreen
       walkEnabled = [bool]$script:PetWalkEnabled
       quietHoursEnabled = [bool]$script:PetQuietHoursEnabled
@@ -578,6 +602,11 @@ $script:PetPhrases = @{
     '唔…再摸一下。',
     '发型要乱了啦。',
     '摸头也没用，我还是要摸鱼。'
+  )
+  'dizzy' = @(
+    '别、别晃了，眼花了…',
+    '再晃就要吐鱼刺了…',
+    '停下停下，世界在转…'
   )
   'dragStart' = @(
     '放我下来！',
@@ -827,6 +856,20 @@ function Show-PetSpeech {
   Position-PetSpeech
 }
 
+function Play-PetSound {
+  param([ValidateSet('done', 'alert', 'error')][string]$Kind = 'done')
+  try {
+    $file = Join-Path $script:PetSoundsDir "$Kind.wav"
+    if (-not (Test-Path -LiteralPath $file)) { return }
+    if ($null -ne $script:PetActiveSoundPlayer) {
+      try { $script:PetActiveSoundPlayer.Stop() } catch { }
+    }
+    $player = New-Object System.Media.SoundPlayer -ArgumentList $file
+    $script:PetActiveSoundPlayer = $player
+    $player.Play()
+  } catch { }
+}
+
 function Update-PetDshPresentation {
   # Never show a DSH bubble while the pet itself is deliberately hidden:
   # fullscreen apps must not be covered by a reminder, and tray-hidden means
@@ -863,6 +906,19 @@ function Update-PetDshPresentation {
   $ttlMs = 0.0
   try { $ttlMs = [double]$item.ttlMs } catch { $ttlMs = 0.0 }
   $script:PetDshShownKey = $key
+  if ($null -ne $item.kind) {
+    $alertId = $key
+    $parts = $alertId.Split(':')
+    if ($parts.Length -gt 1) { $alertId = $parts[1] }
+    if ($alertId -ne $script:PetDshLastAlertSoundId) {
+      $script:PetDshLastAlertSoundId = $alertId
+      if ($script:PetDshSoundEnabled -and -not $script:PetQuietNow -and -not $script:PetUserHidden -and -not $script:PetFullscreenHidden) {
+        $kind = [string]$item.kind
+        $sound = if ($kind -eq 'done') { 'done' } elseif ($kind -eq 'waiting-approval' -or $kind -eq 'waiting-question') { 'alert' } else { 'error' }
+        Play-PetSound -Kind $sound
+      }
+    }
+  }
   Show-PetSpeech -Text ([string]$item.text) -Source 'dsh' -Tone ([string]$item.tone) -TtlSeconds ($ttlMs / 1000.0) -Clickable ([bool]$item.clickable) -SessionId ([string]$item.sessionId)
 }
 
@@ -1097,7 +1153,7 @@ function Test-PetWalkAllowed {
     -and (-not $script:PetQuietNow) -and (-not $script:PetPressed) `
     -and ($null -eq $script:PetMenuWindow) -and ($null -eq $script:PetSettingsWindow) `
     -and (-not $script:PetUserHidden) -and (-not $script:PetFullscreenHidden) `
-    -and $script:PetWindow.IsVisible -and (-not $script:PetNapActive) -and (-not $script:PetPeekActive)
+    -and $script:PetWindow.IsVisible -and (-not $script:PetNapActive) -and (-not $script:PetPeekActive) -and (-not $script:PetGlideActive)
 }
 
 function Start-PetWalk {
@@ -1125,6 +1181,54 @@ function Stop-PetWalk {
     if ((Get-Random -Minimum 0 -Maximum 2) -eq 0) {
       $script:PetSitUntil = $now + ((Get-Random -Minimum 220 -Maximum 420) / 100.0)
     }
+  }
+}
+
+function Start-PetEdgePeekIfNear {
+  if ($script:PetLocked -or $script:PetPeekActive -or $script:PetWalkActive -or $script:PetGlideActive) { return }
+  if (-not $script:PetWindow.IsVisible) { return }
+  $leftGap = $script:PetWindow.Left - $script:PetBoundLeft
+  $rightGap = $script:PetBoundRight - ($script:PetWindow.Left + $script:PetWidth)
+  if ($leftGap -lt 32 -and $leftGap -le $rightGap) {
+    try { Start-PetEdgePeek -AtLeftEdge $true } catch { }
+  } elseif ($rightGap -lt 32) {
+    try { Start-PetEdgePeek -AtLeftEdge $false } catch { }
+  }
+}
+
+function Start-PetGlide {
+  param([double]$VX, [double]$VY)
+  if ($script:PetLocked -or $script:PetGlideActive -or $script:PetPeekActive) { return $false }
+  $speed = [math]::Sqrt(($VX * $VX) + ($VY * $VY))
+  if ($speed -lt 80.0) { return $false }
+  if ($speed -gt 380.0) {
+    $scale = 380.0 / $speed
+    $VX = $VX * $scale
+    $VY = $VY * $scale
+  }
+  $script:PetGlidePreOrientation = $script:PetOrientation
+  $script:PetGlidePreFacingLeft = $script:PetFacingLeft
+  if ([math]::Abs($VX) -gt 40.0) {
+    Set-PetOrientation -Orientation 'side' -FacingLeft ($VX -lt 0)
+  }
+  $script:PetGlideVX = $VX
+  $script:PetGlideVY = $VY
+  $script:PetGlideSince = $script:PetClock.Elapsed.TotalSeconds
+  $script:PetGlideActive = $true
+  return $true
+}
+
+function Stop-PetGlide {
+  param([bool]$SavePosition = $true)
+  if (-not $script:PetGlideActive) { return }
+  $script:PetGlideActive = $false
+  $script:PetGlideVX = 0.0
+  $script:PetGlideVY = 0.0
+  Set-PetOrientation -Orientation $script:PetGlidePreOrientation -FacingLeft $script:PetGlidePreFacingLeft
+  $script:PetLandAt = $script:PetClock.Elapsed.TotalSeconds
+  if ($SavePosition) { try { Save-PetState } catch { } }
+  if (-not $script:PetLocked -and -not $script:PetPressed) {
+    try { Start-PetEdgePeekIfNear } catch { }
   }
 }
 
@@ -1500,6 +1604,7 @@ $window.Add_MouseRightButtonUp({
     $script:PetSecondClickPending = $false
   }
   if ($script:PetWalkActive) { try { Stop-PetWalk -SavePosition $true } catch { } }
+  if ($script:PetGlideActive) { try { Stop-PetGlide -SavePosition $true } catch { } }
   if ($script:PetPeekActive) { try { Stop-PetEdgePeek } catch { } }
   Reset-PetChatterTimer
   $point = $_.GetPosition($script:PetWindow)
@@ -1521,6 +1626,7 @@ $script:PetSingleClickTimer.Add_Tick({
 $window.Add_MouseWheel({
   if (([System.Windows.Input.Keyboard]::Modifiers -band [System.Windows.Input.ModifierKeys]::Control) -ne 0) {
     if ($script:PetWalkActive) { try { Stop-PetWalk -SavePosition $true } catch { } }
+    if ($script:PetGlideActive) { try { Stop-PetGlide -SavePosition $true } catch { } }
     if ($script:PetPeekActive) { try { Stop-PetEdgePeek } catch { } }
     $levels = @(0.75, 1.0, 1.4)
     $index = 1
@@ -1541,7 +1647,9 @@ $window.Add_MouseWheel({
 $image.Add_MouseLeftButtonDown({
   if ($_.ChangedButton -ne [System.Windows.Input.MouseButton]::Left) { return }
   if ($script:PetWalkActive) { try { Stop-PetWalk -SavePosition $true } catch { } }
+  if ($script:PetGlideActive) { try { Stop-PetGlide -SavePosition $true } catch { } }
   if ($script:PetPeekActive) { try { Stop-PetEdgePeek } catch { } }
+  $script:PetDizzyUntil = 0.0
   $point = $_.GetPosition($script:PetWindow)
   $script:PetClickOnHead = ($point.Y -lt ($script:PetHeight * 0.50))
   $script:PetDragOffsetX = $point.X
@@ -1554,6 +1662,15 @@ $image.Add_MouseLeftButtonDown({
   $script:PetDragStartTop = $script:PetWindow.Top
   $script:PetPreDragOrientation = $script:PetOrientation
   $script:PetPreDragFacingLeft = $script:PetFacingLeft
+  $script:PetDragLastLeft = $script:PetWindow.Left
+  $script:PetDragLastTop = $script:PetWindow.Top
+  $script:PetDragLastMoveTime = $script:PetClock.Elapsed.TotalSeconds
+  $script:PetDragVelX = 0.0
+  $script:PetDragVelY = 0.0
+  $script:PetDragShakeDir = 0
+  $script:PetDragShakeCount = 0
+  $script:PetDragShakeLastAt = 0.0
+  $script:PetDragShakeDizzy = $false
   if ($script:PetSingleClickTimer.IsEnabled) {
     $script:PetSingleClickTimer.Stop()
     $script:PetSecondClickPending = $true
@@ -1583,6 +1700,32 @@ $window.Add_MouseMove({
     }
     Set-PetWindowPosition -Left ($script:PetWindow.Left + $dx) -Top ($script:PetWindow.Top + $dy)
     $script:PetActuallyMoved = $true
+    $nowMove = $script:PetClock.Elapsed.TotalSeconds
+    $moveDt = $nowMove - $script:PetDragLastMoveTime
+    if ($moveDt -gt 0.001 -and $moveDt -lt 0.4) {
+      $instVX = ($script:PetWindow.Left - $script:PetDragLastLeft) / $moveDt
+      $instVY = ($script:PetWindow.Top - $script:PetDragLastTop) / $moveDt
+      if ($instVX -gt 600.0) { $instVX = 600.0 } elseif ($instVX -lt -600.0) { $instVX = -600.0 }
+      if ($instVY -gt 600.0) { $instVY = 600.0 } elseif ($instVY -lt -600.0) { $instVY = -600.0 }
+      $script:PetDragVelX = ($script:PetDragVelX * 0.35) + ($instVX * 0.65)
+      $script:PetDragVelY = ($script:PetDragVelY * 0.35) + ($instVY * 0.65)
+      if ([math]::Abs($instVX) -gt 260.0) {
+        $dir = if ($instVX -gt 0.0) { 1 } else { -1 }
+        if ($script:PetDragShakeDir -ne 0 -and $dir -ne $script:PetDragShakeDir -and ($nowMove - $script:PetDragShakeLastAt) -lt 0.45) {
+          $script:PetDragShakeCount += 1
+        } elseif (($nowMove - $script:PetDragShakeLastAt) -gt 0.6) {
+          $script:PetDragShakeCount = 0
+        }
+        if ($dir -ne $script:PetDragShakeDir) {
+          $script:PetDragShakeDir = $dir
+          $script:PetDragShakeLastAt = $nowMove
+        }
+        if ($script:PetDragShakeCount -ge 3) { $script:PetDragShakeDizzy = $true }
+      }
+    }
+    $script:PetDragLastLeft = $script:PetWindow.Left
+    $script:PetDragLastTop = $script:PetWindow.Top
+    $script:PetDragLastMoveTime = $nowMove
     if ($script:PetTurnOnDrag) {
       $movedX = $script:PetWindow.Left - $script:PetDragStartLeft
       $movedY = $script:PetWindow.Top - $script:PetDragStartTop
@@ -1611,17 +1754,29 @@ $window.Add_MouseLeftButtonUp({
     $script:PetSecondClickPending = $false
     if ($wasMoved) {
       Save-PetState
-      Show-PetSpeech -Category 'dragEnd'
+      $nowRelease = $script:PetClock.Elapsed.TotalSeconds
+      if ($script:PetDragShakeDizzy) {
+        Show-PetSpeech -Category 'dizzy'
+        $script:PetDizzyUntil = $nowRelease + 1.8
+      } else {
+        Show-PetSpeech -Category 'dragEnd'
+      }
+      $startedGlide = $false
       if (-not $script:PetLocked) {
-        $leftGap = $script:PetWindow.Left - $script:PetBoundLeft
-        $rightGap = $script:PetBoundRight - ($script:PetWindow.Left + $script:PetWidth)
-        if ($leftGap -lt 32 -and $leftGap -le $rightGap) {
-          try { Start-PetEdgePeek -AtLeftEdge $true } catch { }
-        } elseif ($rightGap -lt 32) {
-          try { Start-PetEdgePeek -AtLeftEdge $false } catch { }
+        $glideVX = 0.0
+        $glideVY = 0.0
+        if (($nowRelease - $script:PetDragLastMoveTime) -lt 0.16) {
+          $glideVX = $script:PetDragVelX
+          $glideVY = $script:PetDragVelY
         }
+        $startedGlide = Start-PetGlide -VX $glideVX -VY $glideVY
+      }
+      if (-not $startedGlide) {
+        $script:PetLandAt = $nowRelease
+        try { Start-PetEdgePeekIfNear } catch { }
       }
     }
+    $script:PetDragShakeDizzy = $false
     Reset-PetChatterTimer
   } elseif ($script:PetSecondClickPending) {
     $script:PetSecondClickPending = $false
@@ -1710,6 +1865,29 @@ $script:PetFrameTimer.Add_Tick({
     }
   }
 
+  if ($script:PetGlideActive) {
+    if ($script:PetPressed -or $script:PetLocked -or $null -ne $script:PetMenuWindow -or $null -ne $script:PetSettingsWindow `
+        -or $script:PetUserHidden -or $script:PetFullscreenHidden -or -not $script:PetWindow.IsVisible) {
+      try { Stop-PetGlide -SavePosition $true } catch { }
+    } else {
+      $oldGlideLeft = $script:PetWindow.Left
+      $oldGlideTop = $script:PetWindow.Top
+      Set-PetWindowPosition -Left ($oldGlideLeft + ($script:PetGlideVX * $dt)) -Top ($oldGlideTop + ($script:PetGlideVY * $dt))
+      $actualGlideX = $script:PetWindow.Left - $oldGlideLeft
+      $actualGlideY = $script:PetWindow.Top - $oldGlideTop
+      $glideDecay = [math]::Exp(-5.5 * $dt)
+      $script:PetGlideVX = $script:PetGlideVX * $glideDecay
+      $script:PetGlideVY = $script:PetGlideVY * $glideDecay
+      if ([math]::Abs($script:PetGlideVX) -gt 1.0 -and [math]::Abs($actualGlideX) -lt 0.001) { $script:PetGlideVX = 0.0 }
+      if ([math]::Abs($script:PetGlideVY) -gt 1.0 -and [math]::Abs($actualGlideY) -lt 0.001) { $script:PetGlideVY = 0.0 }
+      if ($script:PetBubbleWindow.IsVisible) { try { Position-PetSpeech } catch { } }
+      $glideSpeed = [math]::Sqrt(($script:PetGlideVX * $script:PetGlideVX) + ($script:PetGlideVY * $script:PetGlideVY))
+      if ($glideSpeed -lt 16.0 -or ($t - $script:PetGlideSince) -gt 1.2) {
+        try { Stop-PetGlide -SavePosition $true } catch { }
+      }
+    }
+  }
+
   if ($script:PetPeekActive) {
     if ($script:PetPressed -or $null -ne $script:PetMenuWindow -or $null -ne $script:PetSettingsWindow -or $script:PetWalkActive -or -not $script:PetWindow.IsVisible) {
       try { Stop-PetEdgePeek } catch { }
@@ -1738,7 +1916,7 @@ $script:PetFrameTimer.Add_Tick({
     $script:PetNextNapAt = $t + (Get-Random -Minimum 120 -Maximum 240)
   }
 
-  if ($script:PetIdleEnabled -and -not $script:PetWalkActive -and -not $script:PetPeekActive -and -not $script:PetNapActive `
+  if ($script:PetIdleEnabled -and -not $script:PetWalkActive -and -not $script:PetPeekActive -and -not $script:PetNapActive -and -not $script:PetGlideActive `
       -and $t -ge $script:PetNextNapAt -and $script:PetWindow.IsVisible -and -not $script:PetPressed `
       -and $null -eq $script:PetMenuWindow -and $null -eq $script:PetSettingsWindow) {
     $script:PetNapActive = $true
@@ -1749,7 +1927,7 @@ $script:PetFrameTimer.Add_Tick({
     }
   }
 
-  if ($script:PetIdleEnabled -and -not $script:PetWalkActive -and -not $script:PetNapActive -and -not $script:PetPeekActive `
+  if ($script:PetIdleEnabled -and -not $script:PetWalkActive -and -not $script:PetNapActive -and -not $script:PetPeekActive -and -not $script:PetGlideActive `
       -and $t -ge $script:PetWalkNextAt) {
     if (Test-PetWalkAllowed) { $null = Start-PetWalk }
   }
@@ -1762,7 +1940,7 @@ $script:PetFrameTimer.Add_Tick({
     $lift = -0.7 * (0.5 + 0.5 * $breathe)
   }
 
-  if ($script:PetIdleEnabled -and -not $script:PetPressed -and -not $script:PetWalkActive -and -not $script:PetPeekActive) {
+  if ($script:PetIdleEnabled -and -not $script:PetPressed -and -not $script:PetWalkActive -and -not $script:PetPeekActive -and -not $script:PetGlideActive) {
     if ($t -ge $script:PetNextBlinkAt) {
       $script:PetBlinkUntil = $t + 0.12
       $script:PetNextBlinkAt = $t + ((Get-Random -Minimum 260 -Maximum 620) / 100.0)
@@ -1809,6 +1987,21 @@ $script:PetFrameTimer.Add_Tick({
     $scaleY = $scaleY * (1.0 - (0.065 * $patS))
     $scaleX = $scaleX * (1.0 + (0.020 * $patS))
     $lift = $lift + (1.8 * $patS)
+  }
+
+  $landAge = $t - $script:PetLandAt
+  if ($landAge -ge 0 -and $landAge -lt 0.42) {
+    $landP = $landAge / 0.42
+    $landS = [math]::Sin($landP * [math]::PI)
+    $scaleY = $scaleY * (1.0 - (0.065 * $landS))
+    $scaleX = $scaleX * (1.0 + (0.045 * $landS))
+    $lift = $lift + (2.0 * $landS)
+  }
+
+  if ($t -lt $script:PetDizzyUntil) {
+    $dizzyAmp = [math]::Min(1.0, ($script:PetDizzyUntil - $t) / 0.45)
+    $angle = $angle + (8.0 * $dizzyAmp * [math]::Sin($t * 24.0))
+    $lift = $lift - (0.6 * $dizzyAmp * [math]::Abs([math]::Sin($t * 12.0)))
   }
 
   if ($t -lt $script:PetCelebrateUntil) {
