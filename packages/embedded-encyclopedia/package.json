@@ -1,10 +1,10 @@
 {
   "name": "@xiehaifeng717-ui/embedded-encyclopedia",
-  "version": "0.0.1",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "license": "MIT",
-  "description": "Embedded Encyclopedia 0.0.1 UI preview: a full-page, local-first embedded systems knowledge portal in the DSH main panel. It provides navigation, a planned knowledge map, industry map, tech-radar question pool, learning paths, source-verification standards, and local reading preferences. No verified encyclopedia articles are published in this version.",
+  "description": "Embedded Encyclopedia 0.2.0: a full-page, glass-styled embedded systems science portal in the DSH main panel. All 38 library entries are published with citations, verification notes, and dates; the industry map includes 16 representative company profiles with sources; the tech radar contains 7 evidence-based briefs with uncertainty notes. Learning-path view remains planned.",
   "repository": {
     "type": "git",
     "url": "https://github.com/xiehaifeng717-ui/dsh-plugins.git",

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Embedded Encyclopedia",
-    "description": "A full-page embedded systems knowledge portal in the DSH main panel (0.0.1 UI preview): home, knowledge library, industry map, tech-radar question pool, learning paths, source-verification standards, and local reading preferences. This version only shows the information architecture and planned topics; no verified articles are published, and it makes no network or model calls."
+    "description": "A full-page, glass-styled embedded systems science encyclopedia in the DSH main panel (0.2.0). All 38 library entries are published with citations, sources, verification notes, and limits; the industry map includes 16 representative company profiles with sources; the tech radar has 7 evidence-based briefs with uncertainty notes. The learning-path view remains planned. No background network or model calls; external source links open only when clicked."
   }
 }
