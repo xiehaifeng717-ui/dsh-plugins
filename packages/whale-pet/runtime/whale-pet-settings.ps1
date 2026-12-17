@@ -564,8 +564,6 @@ function Close-PetSettingsWindow {
   $script:PetSettingsWindow = $null
   if ($null -ne $settings) {
     try { $settings.Close() } catch { }
-    try { Reset-PetChatterTimer } catch { }
-    try { Update-PetDshAfterLocalBubble } catch { }
   }
 }
 
@@ -989,6 +987,8 @@ function Show-PetSettingsWindow {
     $script:PetSettingsNavItems = @()
     $script:PetSettingsPages = @()
     $script:PetSettingsCurrentPage = -1
+    try { Reset-PetChatterTimer } catch { }
+    try { Update-PetDshAfterLocalBubble } catch { }
   })
 
   if ($PageIndex -lt 0 -or $PageIndex -ge $script:PetSettingsPages.Count) { $PageIndex = 0 }
@@ -1083,7 +1083,9 @@ function Sync-ExternalPetState {
         $script:PetLastResetRequest = $request
         Hide-PetSpeech
         Reset-PetWindowPosition
-        Show-PetSpeech -Category 'reset'
+        if (-not $script:PetUserHidden -and -not $script:PetFullscreenHidden -and $script:PetWindow.IsVisible) {
+          Show-PetSpeech -Category 'reset'
+        }
         $needsSave = $true
       }
     }

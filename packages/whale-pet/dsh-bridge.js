@@ -562,7 +562,8 @@ export function createDshBridge(ctx, options) {
     if (!session || typeof session.id !== 'string' || !isTopLevel(session) || !event) return
     const title = titleOf(session)
     tracker.handleSessionEvent(session.id, event, title)
-    if (event.type === 'tool/call' || event.type === 'tool/result' || event.type === 'user/message' || event.type === 'approval/decided') {
+    if (event.type === 'tool/call' || event.type === 'tool/result' || event.type === 'tool/ptc-dispatch'
+      || event.type === 'user/message' || event.type === 'approval/decided') {
       syncQuestions(session, session.id, title)
     }
   })

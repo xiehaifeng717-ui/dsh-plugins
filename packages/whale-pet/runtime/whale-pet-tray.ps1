@@ -37,6 +37,7 @@ function Initialize-PetTray {
       Hide-PetSpeech
       Reset-PetWindowPosition
       Save-PetState
+      Update-PetDshAfterLocalBubble
     })
     $settingsItem = $menu.Items.Add('打开设置')
     $settingsItem.Add_Click({ Show-PetSettingsWindow -PageIndex 0 })

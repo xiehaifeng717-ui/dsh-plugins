@@ -404,6 +404,13 @@ function Set-PetWindowPosition {
 }
 
 function Reset-PetWindowPosition {
+  # A reset wins over any running motion; otherwise the next frame of a walk,
+  # glide, or edge peek drags the window away from the position just restored.
+  if ($script:PetWalkActive) { try { Stop-PetWalk -SavePosition $false } catch { } }
+  if ($script:PetGlideActive) { try { Stop-PetGlide -SavePosition $false } catch { } }
+  if ($script:PetPeekActive) { try { Stop-PetEdgePeek } catch { } }
+  # Let a still-pending DSH reminder return after this local interaction.
+  $script:PetDshShownKey = ''
   # Keep the visible illustration at the same visual margin as the old window.
   Update-PetBounds
   $workRight = $script:PetWorkAreaLeft + $script:PetWorkAreaWidth
@@ -846,7 +853,7 @@ function Show-PetSpeech {
   $script:PetBubbleText.Text = $Text
   if ($TtlSeconds -le 0) {
     # DSH waiting alerts are persistent until the Host sends a newer snapshot.
-    $script:PetBubbleUntil = $script:PetClock.Elapsed.TotalSeconds + 3600.0
+    $script:PetBubbleUntil = [double]::PositiveInfinity
   } else {
     $script:PetBubbleUntil = $script:PetClock.Elapsed.TotalSeconds + $TtlSeconds
   }
@@ -1258,7 +1265,7 @@ function Stop-PetEdgePeek {
 function Reset-PetChatterTimer {
   $now = $script:PetClock.Elapsed.TotalSeconds
   $script:PetNextChatterAt = $now + $script:PetIdleChatterAfter
-  $script:PetNextWalkAt = $now + (Get-Random -Minimum 20 -Maximum 40)
+  $script:PetWalkNextAt = $now + (Get-Random -Minimum 20 -Maximum 40)
   $script:PetNextNapAt = $now + (Get-Random -Minimum 100 -Maximum 180)
   $script:PetNextBlinkAt = $now + ((Get-Random -Minimum 250 -Maximum 600) / 100.0)
   $script:PetNextTiltAt = $now + ((Get-Random -Minimum 700 -Maximum 1300) / 100.0)
@@ -1350,7 +1357,7 @@ function Invoke-PetMenuCommand {
       Hide-PetSpeech
       Reset-PetWindowPosition
       Save-PetState
-      Show-PetSpeech -Category 'reset'
+      if ($script:PetWindow.IsVisible) { Show-PetSpeech -Category 'reset' }
     }
     'lock' {
       $script:PetLocked = -not $script:PetLocked
