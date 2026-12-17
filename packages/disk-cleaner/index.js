@@ -134,6 +134,19 @@ function pathKey(value) {
 }
 
 /**
+ * Whether one comparison key is a protected directory key or a descendant of
+ * it. A drive-root key already ends with a separator; appending another one
+ * would turn `c:\` into `c:\\` and match no descendants.
+ * @param {string} parent - protected directory key.
+ * @param {string} child - candidate path key.
+ * @returns {boolean} true when equal or below the protected directory.
+ */
+function isProtectedDirKey(parent, child) {
+  const prefix = parent.endsWith(sep) ? parent : parent + sep
+  return child === parent || child.startsWith(prefix)
+}
+
+/**
  * Raw protected directories from the Host environment.
  * @returns {string[]} absolute candidate paths.
  */
@@ -288,7 +301,7 @@ function protectedFileReason(target) {
   const volumeRoot = pathKey(parse(resolve(target)).root)
   if (hasSkippedSegment(key)) return 'protected-dir'
   for (const dir of PROTECTED_DIRS) {
-    if (key === dir || key.startsWith(dir + sep)) return 'protected-dir'
+    if (isProtectedDirKey(dir, key)) return 'protected-dir'
   }
   if (isProtectedFileName(basename(key))) return 'protected-name'
   const relativePath = key.slice(volumeRoot.length).replace(/^[\\/]+/, '')
@@ -313,7 +326,7 @@ function protectedDestinationReason(target) {
   if (key === volumeRoot) return 'volume-root'
   if (hasSkippedSegment(key)) return 'protected-dir'
   for (const dir of PROTECTED_DIRS) {
-    if (key === dir || key.startsWith(dir + sep)) return 'protected-dir'
+    if (isProtectedDirKey(dir, key)) return 'protected-dir'
   }
   return null
 }
@@ -1084,13 +1097,18 @@ async function moveFile(source, target, expected) {
     await withTimeoutReject(fsp.unlink(source), EXEC_OP_TIMEOUT_MS)
   } catch (error) {
     if (error?.code === 'ENOENT') return
-    // Remove the second name only while the source still exists; if the source
-    // vanished, the target is the only copy.
-    let sourceStillExists = true
-    try {
-      await withTimeoutReject(fsp.lstat(source), FS_CALL_TIMEOUT_MS)
-    } catch (probe) {
-      if (probe?.code === 'ENOENT') sourceStillExists = false
+    // After this unlink has settled with an ordinary error, remove the second
+    // name only if lstat proves the source is still there. A timed-out unlink
+    // is different: the underlying operation cannot be cancelled and may finish
+    // after the probe, so deleting the target could leave neither name.
+    let sourceStillExists = false
+    if (error?.code !== 'ETIMEDOUT') {
+      try {
+        await withTimeoutReject(fsp.lstat(source), FS_CALL_TIMEOUT_MS)
+        sourceStillExists = true
+      } catch (probe) {
+        // ENOENT and an inconclusive timeout/error both leave the target in place.
+      }
     }
     if (sourceStillExists) {
       try {
@@ -1397,7 +1415,16 @@ export async function apply(ctx) {
         if (now - (scan.endedAt ?? now) > SCAN_TTL_MS) scans.delete(id)
       }
       for (const [id, plan] of plans) {
-        if (plan.used || now > plan.expiresAt) plans.delete(id)
+        if (plan.used) {
+          // Keep the used plan while its background execution is running so a
+          // lost /execute response can still be retried with the same plan id.
+          const execution = typeof plan.executionId === 'string'
+            ? executions.get(plan.executionId)
+            : undefined
+          if (execution === undefined || execution.status !== 'running') plans.delete(id)
+          continue
+        }
+        if (now > plan.expiresAt) plans.delete(id)
       }
       for (const [id, execution] of executions) {
         if (execution.status === 'running') continue
@@ -1527,7 +1554,19 @@ export async function apply(ctx) {
             if (body.acknowledge !== true) fail(400, 'acknowledge-required')
             const id = typeof body.planId === 'string' ? body.planId : ''
             const plan = plans.get(id)
-            if (plan === undefined) fail(404, 'plan-not-found')
+            if (plan === undefined) {
+              // The plan is removed once it settles, but its execution record
+              // remains briefly. A retry after a lost response must still find
+              // that terminal record instead of claiming the plan never existed.
+              const existing = [...executions.values()].find(execution => execution.planId === id)
+              if (existing === undefined) fail(404, 'plan-not-found')
+              json(res, 202, {
+                executionId: existing.id,
+                action: existing.action,
+                total: existing.total,
+              })
+              return
+            }
             if (plan.used) {
               const existing = typeof plan.executionId === 'string' ? executions.get(plan.executionId) : undefined
               if (existing === undefined) fail(404, 'plan-not-found')

@@ -452,6 +452,7 @@ window.__ModuleLoader__.load({
       'execution.stopping': '已请求停止，当前文件结束后不再处理剩余文件。',
       'execution.reconnecting': '与 Host 的连接中断，正在继续查询执行进度…',
       'done.title': '操作完成',
+      'done.stopped': '操作已停止',
       'done.succeeded': '成功',
       'done.failed': '失败',
       'done.freed': '释放空间',
@@ -487,7 +488,7 @@ window.__ModuleLoader__.load({
       'err.execution-not-found': '执行记录已过期。',
       'err.execution-failed': '执行中断，请重新扫描确认。',
       'err.execution-busy': '已有文件操作在执行，请等它结束或先停止。',
-      'err.cancelled': '操作已停止，已处理的文件保持不变。',
+      'err.cancelled': '操作已停止；剩余文件未处理，已完成的改动不会回滚。',
       'err.state-unknown': '文件操作超时，状态未知；请重新扫描并核对该文件是否仍在原处。',
       'err.destination-changed': '目标文件夹在确认后发生了变化，已停止。',
       'err.permission-denied': '没有权限执行该操作。',
@@ -608,6 +609,7 @@ window.__ModuleLoader__.load({
       'execution.stopping': 'Stop requested; remaining files will be skipped after the current one.',
       'execution.reconnecting': 'Lost contact with the Host; still reconnecting to the execution…',
       'done.title': 'Done',
+      'done.stopped': 'Operation stopped',
       'done.succeeded': 'Succeeded',
       'done.failed': 'Failed',
       'done.freed': 'Freed',
@@ -643,7 +645,7 @@ window.__ModuleLoader__.load({
       'err.execution-not-found': 'The execution record expired.',
       'err.execution-failed': 'The execution stopped; scan again to confirm the result.',
       'err.execution-busy': 'Another file operation is running; wait for it or stop it first.',
-      'err.cancelled': 'The operation was stopped; files already processed were left as they are.',
+      'err.cancelled': 'The operation stopped. Remaining files were not processed, and completed changes were not rolled back.',
       'err.state-unknown': 'A file operation timed out and its state is unknown; scan again and check whether the file is still there.',
       'err.destination-changed': 'The destination changed after you confirmed; the operation stopped.',
       'err.permission-denied': 'No permission to perform that operation.',
@@ -692,6 +694,8 @@ window.__ModuleLoader__.load({
       const scrollRef = useRef(null)
       const panelRef = useRef(null)
       const pickerRequestRef = useRef(0)
+      const planRequestRef = useRef(0)
+      const cancelRevokeRef = useRef(false)
 
       useEffect(() => {
         mountedRef.current = true
@@ -817,13 +821,14 @@ window.__ModuleLoader__.load({
             }
             setExecutionId(null)
             setBusy(false)
-            if (body.status === 'failed') {
-              setPlan(null)
-              setAck(false)
-              setError(reasonText(t, body.error))
-              setView('main')
-              return
+            if (cancelRevokeRef.current) {
+              cancelRevokeRef.current = false
+              setAuthorized(false)
             }
+            // Both done and failed terminal records can contain successfully
+            // processed files (for example "Stop after this file", a changed
+            // destination, or a timed-out write). Reconcile them before the
+            // outcome page so the result list never keeps files that are gone.
             const succeededPaths = new Set(
               (Array.isArray(body.results) ? body.results : [])
                 .filter(entry => entry.ok)
@@ -867,6 +872,12 @@ window.__ModuleLoader__.load({
         }
       }, [executionId])
 
+      // Leaving the picker/results while /plan is in flight cancels the stale
+      // confirmation: a late success must not reopen a screen the user left.
+      useEffect(() => {
+        if (view !== 'picker') planRequestRef.current += 1
+      }, [view])
+
       // If the panel goes away while a plan is pending, tell the Host to drop
       // it. A consumed plan is already out of the map, so the extra call is a
       // harmless no-op after execution.
@@ -880,7 +891,10 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         if (view !== 'picker' && view !== 'confirm' && view !== 'permission') return undefined
         const onKeyDown = event => {
-          if (panelRef.current === null || panelRef.current.getClientRects().length === 0) return
+          const panel = panelRef.current
+          if (panel === null || panel.getClientRects().length === 0) return
+          const style = window.getComputedStyle(panel)
+          if (style.visibility === 'hidden' || style.display === 'none') return
           if (event.key !== 'Escape' || busy) return
           if (view === 'confirm') {
             const id = plan?.planId
@@ -978,12 +992,19 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const cancelExecution = async () => {
+      const cancelExecution = async (alsoRevoke = false) => {
+        if (alsoRevoke) cancelRevokeRef.current = true
         if (executionId === null || cancelling) return
         setCancelling(true)
         try {
           await requestJson(`${API}/execute/${encodeURIComponent(executionId)}/cancel`, { method: 'POST' }, 15000)
-          if (mountedRef.current) setNotice(t('execution.stopping'))
+          if (mountedRef.current) {
+            if (cancelRevokeRef.current) {
+              cancelRevokeRef.current = false
+              setAuthorized(false)
+            }
+            setNotice(t('execution.stopping'))
+          }
         } catch (failure) {
           if (mountedRef.current) setError(errorText(t, failure))
         } finally {
@@ -1060,7 +1081,7 @@ window.__ModuleLoader__.load({
       }
 
       const chooseFolder = async () => {
-        if (picker === null || picker.loading || busy) return
+        if (picker === null || picker.loading || picker.error !== '' || busy) return
         if (picker.purpose === 'scope') {
           setScope(picker.path)
           setPicker(null)
@@ -1080,6 +1101,7 @@ window.__ModuleLoader__.load({
           return
         }
         if (scanId === null || selected.size === 0 || busy) return
+        const ticket = ++planRequestRef.current
         setBusy(true)
         setError('')
         try {
@@ -1093,13 +1115,13 @@ window.__ModuleLoader__.load({
               ...(destination === undefined ? {} : { destination }),
             }),
           }, 30000)
-          if (!mountedRef.current) return
+          if (!mountedRef.current || ticket !== planRequestRef.current) return
           setPlan(body)
           setAck(false)
           setPicker(null)
           setView('confirm')
         } catch (failure) {
-          if (!mountedRef.current) return
+          if (!mountedRef.current || ticket !== planRequestRef.current) return
           const text = errorText(t, failure)
           const details = Array.isArray(failure?.body?.conflicts)
             ? failure.body.conflicts
@@ -1124,6 +1146,7 @@ window.__ModuleLoader__.load({
 
       const execute = async () => {
         if (plan === null || !ack || busy || !authorized) return
+        cancelRevokeRef.current = false
         setBusy(true)
         setError('')
         try {
@@ -1197,8 +1220,16 @@ window.__ModuleLoader__.load({
       }
 
       const revokePermission = () => {
-        setAuthorized(false)
-        setNotice(t('permission.revoked'))
+        if (executionId !== null) {
+          // Revoking permission during a background operation must also stop
+          // the remaining files. Only show the permission as revoked after the
+          // Host accepted that stop request; a failed request leaves it granted.
+          void cancelExecution(true)
+        } else {
+          cancelRevokeRef.current = false
+          setAuthorized(false)
+          setNotice(t('permission.revoked'))
+        }
       }
 
       const renderScopeCard = () => {
@@ -1432,7 +1463,7 @@ window.__ModuleLoader__.load({
               h('button', {
                 type: 'button',
                 className: 'dc-primary',
-                disabled: picker.loading || busy,
+                disabled: picker.loading || picker.error !== '' || busy,
                 onClick: () => { void chooseFolder() },
               }, picker.purpose === 'move' ? t('picker.chooseMove') : t('picker.chooseScope'))),
             h('p', { className: 'dc-hint' }, t('picker.hint'))))
@@ -1526,8 +1557,10 @@ window.__ModuleLoader__.load({
         if (outcome === null) return null
         const failures = (outcome.results ?? []).filter(entry => !entry.ok)
         const deleting = outcome.action === 'delete'
+        const stopped = outcome.status === 'failed'
         return h('section', { className: 'dc-card' },
-          h('h2', { className: 'dc-section-title' }, t('done.title')),
+          h('h2', { className: 'dc-section-title' }, t(stopped ? 'done.stopped' : 'done.title')),
+          stopped && h('p', { className: 'dc-error', role: 'alert' }, reasonText(t, outcome.error)),
           h('dl', { className: 'dc-stats' },
             h('div', null, h('dt', null, t('done.succeeded')), h('dd', null, formatCount(outcome.succeeded ?? 0))),
             h('div', null, h('dt', null, t('done.failed')), h('dd', null, formatCount(outcome.failed ?? 0))),
@@ -1581,6 +1614,7 @@ window.__ModuleLoader__.load({
           h('button', {
             type: 'button',
             className: 'dc-link',
+            disabled: authorized && busy && executionId === null,
             onClick: authorized
               ? revokePermission
               : () => {
