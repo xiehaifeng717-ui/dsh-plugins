@@ -328,9 +328,9 @@ window.__ModuleLoader__.load({
      * Every call is bounded: a wedged request would otherwise hold the form's
      * only button in its busy state forever.
      */
-    async function requestJson(url, options) {
+    async function requestJson(url, options, timeoutMs = 20000) {
       const bounded = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-        ? AbortSignal.timeout(20000)
+        ? AbortSignal.timeout(timeoutMs)
         : undefined
       const response = await fetch(url, {
         credentials: 'same-origin',
@@ -478,6 +478,7 @@ window.__ModuleLoader__.load({
       const zoomCloseRef = useRef(null)
       const pollRef = useRef(0)
       const requestSeq = useRef(0)
+      const jobsRequestSeq = useRef(0)
       const watchAbortRef = useRef(null)
       const previousFocusRef = useRef(null)
       /** Cleared on unmount so an awaited `generate` cannot restart the poll. */
@@ -486,25 +487,53 @@ window.__ModuleLoader__.load({
       const tabInfo = typeof props.useTabInfo === 'function' ? props.useTabInfo() : null
       const DocumentPortal = typeof props.useDocumentPortal === 'function' ? props.useDocumentPortal() : null
 
-      /** The Session's working directory, subscribed so a late catalog fill is seen. */
-      const subscribeSessions = useMemo(() => (listener) => {
-        if (typeof props.sessionList?.subscribe !== 'function') return () => {}
+      /**
+       * The Session's effective working directory. DSH keeps the original
+       * header cwd separate from the mutable `workingDirectory` projection;
+       * the live projection wins, then the list snapshot, then the header.
+       */
+      const liveDirectory = useMemo(() => {
         try {
-          const dispose = props.sessionList.subscribe(listener)
-          return typeof dispose === 'function' ? dispose : () => {}
+          return officeSession?.projections?.faceOf?.('workingDirectory')
         } catch {
-          return () => {}
+          return undefined
         }
-      }, [props.sessionList])
+      }, [officeSession])
+      const subscribeCwd = useMemo(() => (listener) => {
+        const disposers = []
+        try {
+          if (typeof liveDirectory?.subscribe === 'function') {
+            const dispose = liveDirectory.subscribe(listener)
+            if (typeof dispose === 'function') disposers.push(dispose)
+          }
+        } catch { /* optional live projection */ }
+        try {
+          if (typeof props.sessionList?.subscribe === 'function') {
+            const dispose = props.sessionList.subscribe(listener)
+            if (typeof dispose === 'function') disposers.push(dispose)
+          }
+        } catch { /* best-effort list subscription */ }
+        return () => {
+          for (const dispose of disposers) {
+            try { dispose() } catch { /* already disposed */ }
+          }
+        }
+      }, [liveDirectory, props.sessionList])
       const readCwd = useMemo(() => () => {
         try {
+          const live = liveDirectory?.getSnapshot?.()
+          if (typeof live === 'string') return live
           const state = props.sessionList?.getSnapshot?.()
+          const fromList = state?.projectionsBySession?.[sessionId]?.values?.workingDirectory
+          if (typeof fromList === 'string') return fromList
+          const fromRow = state?.byId?.[sessionId]?.projectionValues?.workingDirectory
+          if (typeof fromRow === 'string') return fromRow
           return state?.byId?.[sessionId]?.cwd
         } catch {
           return undefined
         }
-      }, [props.sessionList, sessionId])
-      const cwd = React.useSyncExternalStore(subscribeSessions, readCwd, readCwd)
+      }, [liveDirectory, props.sessionList, sessionId])
+      const cwd = React.useSyncExternalStore(subscribeCwd, readCwd, readCwd)
 
       // A job is "fresh" until the user edits the form again.
       const spec = job?.spec ?? null
@@ -523,12 +552,18 @@ window.__ModuleLoader__.load({
 
       /** Refresh the recent-job list for this workspace. */
       const loadJobs = async () => {
-        if (cwd === undefined) return
+        if (cwd === undefined) {
+          jobsRequestSeq.current += 1
+          setJobs([])
+          return
+        }
+        const request = ++jobsRequestSeq.current
         try {
           const body = await requestJson(`/office-studio/jobs?cwd=${encodeURIComponent(cwd)}`)
+          if (!mountedRef.current || request !== jobsRequestSeq.current) return
           setJobs(Array.isArray(body.jobs) ? body.jobs : [])
         } catch (failure) {
-          if (mountedRef.current) setError(t('error.jobsFailed'))
+          if (mountedRef.current && request === jobsRequestSeq.current) setError(t('error.jobsFailed'))
         }
       }
 
@@ -558,21 +593,26 @@ window.__ModuleLoader__.load({
             if (!response.ok) throw new Error('preview failed')
             const length = Number(response.headers.get('content-length'))
             if (Number.isFinite(length) && length > MAX_MARKDOWN_CHARS) {
+              if (!mountedRef.current || (options.token !== undefined && options.token !== requestSeq.current)) return null
               setMarkdown('')
               setError(t('error.previewTooLarge'))
               return body
             }
             const text = await response.text()
             if (text.length > MAX_MARKDOWN_CHARS) {
+              if (!mountedRef.current || (options.token !== undefined && options.token !== requestSeq.current)) return null
               setMarkdown('')
               setError(t('error.previewTooLarge'))
               return body
             }
             if (!mountedRef.current || (options.token !== undefined && options.token !== requestSeq.current)) return null
             setMarkdown(text)
+            setError(current => (current === t('error.previewFailed') || current === t('error.previewTooLarge') ? '' : current))
           } catch {
             if (!mountedRef.current || (options.token !== undefined && options.token !== requestSeq.current)) return null
+            if (options.signal?.aborted) return null
             setMarkdown('')
+            setError(t('error.previewFailed'))
           }
         } else {
           setMarkdown('')
@@ -581,6 +621,18 @@ window.__ModuleLoader__.load({
       }
 
       useEffect(() => {
+        // A working-directory switch invalidates the job, preview, and poll
+        // from the previous directory before the new directory's list loads.
+        abortWatch()
+        requestSeq.current += 1
+        setWatching(false)
+        setJob(null)
+        setMarkdown('')
+        setJobs([])
+        setExportState(null)
+        setExportError('')
+        setNotice('')
+        setError('')
         void loadJobs()
         // eslint-disable-next-line react-hooks/exhaustive-deps
       }, [cwd])
@@ -634,6 +686,12 @@ window.__ModuleLoader__.load({
             if (!mountedRef.current || token !== requestSeq.current) return
             if (body !== null) {
               failures = 0
+              // The Host expires a job from its original createdAt. Reopening
+              // it near the deadline must not restart a fresh local 30min clock.
+              if (body.phase === 'expired') {
+                setWatching(false)
+                return
+              }
               const artifact = body.artifacts?.[0]
               const hasTarget = artifact !== undefined
               const signature = hasTarget ? `${artifact.name}:${artifact.size}:${artifact.mtime}` : ''
@@ -696,7 +754,7 @@ window.__ModuleLoader__.load({
         }
         abortWatch()
         setWatching(false)
-        requestSeq.current += 1
+        const generation = ++requestSeq.current
         setBusy(true)
         setError('')
         setNotice('')
@@ -709,6 +767,7 @@ window.__ModuleLoader__.load({
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ cwd, sessionId, kind, title, template, requirement }),
           })
+          if (!mountedRef.current || generation !== requestSeq.current) return
           setJob({ jobId: created.jobId, spec: created.spec, artifacts: [], files: [], phase: 'producing' })
           const text = created.prompt
           const echo = officeSession.beginSubmission({
@@ -716,7 +775,8 @@ window.__ModuleLoader__.load({
             text,
             attachments: [],
             onRetire: (retirement) => {
-              if (retirement?.reason === 'failed' && mountedRef.current) setError(t('error.promptFailed'))
+              if (retirement?.reason === 'failed' && mountedRef.current
+                && generation === requestSeq.current) setError(t('error.promptFailed'))
             },
           })
           // The local echo must be retired if the prompt itself throws, or the
@@ -736,16 +796,18 @@ window.__ModuleLoader__.load({
             echo.abandon()
             throw new Error(result?.error?.message ?? t('error.promptFailed'))
           }
+          if (!mountedRef.current || generation !== requestSeq.current) return
           setNotice(t('notice.submitted'))
           watch(created.jobId, created.spec?.kind ?? kind)
         } catch (failure) {
+          if (!mountedRef.current || generation !== requestSeq.current) return
           // The job directory exists but nothing will ever fill it: leave the
           // pane empty and let the error explain why, instead of showing a
           // generation that is not running.
           setJob(null)
           setError(failure instanceof Error ? failure.message : String(failure))
         } finally {
-          setBusy(false)
+          if (mountedRef.current) setBusy(false)
         }
       }
 
@@ -763,6 +825,7 @@ window.__ModuleLoader__.load({
         abortWatch()
         setWatching(false)
         const token = ++requestSeq.current
+        setMarkdown('')
         setError('')
         setNotice('')
         try {
@@ -779,6 +842,7 @@ window.__ModuleLoader__.load({
             }
           }
         } catch (failure) {
+          if (!mountedRef.current || token !== requestSeq.current) return
           setError(failure instanceof Error ? failure.message : String(failure))
         }
       }
@@ -791,7 +855,7 @@ window.__ModuleLoader__.load({
        */
       const startExport = () => {
         const artifact = job?.artifacts?.[0]
-        if (artifact === undefined || cwd === undefined) return
+        if (artifact === undefined || cwd === undefined || exporting) return
         setExportError('')
         setExportState({
           destDir: `${cwd.replace(/[\\/]+$/, '')}/exports`,
@@ -804,11 +868,14 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         if (exportState === null) return undefined
         const onKeyDown = (event) => {
-          if (event.key === 'Escape') setExportState(null)
+          if (event.key === 'Escape') {
+            if (exporting) setNotice(t('notice.exportBackground'))
+            setExportState(null)
+          }
         }
         document.addEventListener('keydown', onKeyDown)
         return () => document.removeEventListener('keydown', onKeyDown)
-      }, [exportState])
+      }, [exportState, exporting])
 
       /**
        * The expanded preview covers the window: Escape closes it, the page under
@@ -850,6 +917,8 @@ window.__ModuleLoader__.load({
         if (artifact === undefined || exportState === null) return
         setExporting(true)
         setExportError('')
+        setError('')
+        setNotice('')
         try {
           const body = await requestJson(`/office-studio/jobs/${job.jobId}/export`, {
             method: 'POST',
@@ -861,20 +930,26 @@ window.__ModuleLoader__.load({
               filename: exportState.filename,
               overwrite: exportState.overwrite,
             }),
-          })
+          }, 120000)
           setNotice(t('notice.exported', { path: body.path }))
           setExportState(null)
         } catch (failure) {
           const code = failure?.body?.error
+          let message
           if (code === 'same-file') {
-            setExportError(t('error.sameFile'))
+            message = t('error.sameFile')
           } else if (code === 'destination-not-file') {
-            setExportError(t('error.destinationNotFile'))
+            message = t('error.destinationNotFile')
           } else if (failure?.status === 409) {
-            setExportError(t('error.exists'))
+            message = t('error.exists')
+          } else if (failure?.name === 'TimeoutError') {
+            message = t('error.exportTimeout')
           } else {
-            setExportError(failure instanceof Error ? failure.message : String(failure))
+            message = failure instanceof Error ? failure.message : String(failure)
           }
+          setExportError(message)
+          setError(message)
+          setNotice(current => (current === t('notice.exportBackground') ? '' : current))
         } finally {
           setExporting(false)
         }
@@ -988,7 +1063,7 @@ window.__ModuleLoader__.load({
               ? h('button', { type: 'button', className: 'osm-ghost', onClick: stopWatching }, t('action.stopWaiting'))
               : null,
             artifact !== undefined
-              ? h('button', { type: 'button', className: 'osm-ghost', onClick: startExport }, t('action.export'))
+              ? h('button', { type: 'button', className: 'osm-ghost', disabled: exporting, onClick: startExport }, t('action.export'))
               : null),
           notice === '' ? null : h('div', { className: 'osm-status' }, notice),
           error === '' ? null : h('div', { className: 'osm-error' }, error),
@@ -1113,6 +1188,7 @@ window.__ModuleLoader__.load({
       'jobs.title': '最近生成',
       'notice.submitted': '已把需求发给当前会话，正在生成…',
       'notice.exported': '已导出到 {path}',
+      'notice.exportBackground': '文件仍在后台复制，完成后会在这里提示结果。',
       'notice.stopped': '已停止等待；如果 agent 之后写完文件，重新打开该任务即可看到。',
       'export.title': '导出文件',
       'export.dir': '目标文件夹',
@@ -1129,8 +1205,10 @@ window.__ModuleLoader__.load({
       'error.timedOut': '等待产物超时，已停止刷新',
       'error.pollFailed': '连续多次无法连接 Host，已停止刷新',
       'error.previewTooLarge': 'Markdown 文件过大，未在面板中预览',
+      'error.previewFailed': 'Markdown 内容读取失败，请重新打开该任务重试',
       'error.sameFile': '导出的目标就是源文件自身，已拒绝',
       'error.destinationNotFile': '目标位置不是普通文件，已拒绝覆盖',
+      'error.exportTimeout': '导出请求超时，Host 可能仍在复制；请稍后核对目标文件是否生成或更新。',
     }
 
     const en = {
@@ -1184,6 +1262,7 @@ window.__ModuleLoader__.load({
       'jobs.title': 'Recent',
       'notice.submitted': 'Sent to this Session — generating now…',
       'notice.exported': 'Exported to {path}',
+      'notice.exportBackground': 'The file is still copying in the background; the result will appear here when it finishes.',
       'notice.stopped': 'Stopped waiting; if the agent finishes later, reopen this job to see it.',
       'export.title': 'Export file',
       'export.dir': 'Destination folder',
@@ -1200,8 +1279,10 @@ window.__ModuleLoader__.load({
       'error.timedOut': 'Timed out waiting for the file; stopped refreshing',
       'error.pollFailed': 'Could not reach the Host repeatedly; stopped refreshing',
       'error.previewTooLarge': 'The Markdown file is too large to preview in the panel',
+      'error.previewFailed': 'Could not read the Markdown content; reopen this job to try again',
       'error.sameFile': 'The export destination is the source file itself; refused',
       'error.destinationNotFile': 'The destination exists but is not a regular file; refused',
+      'error.exportTimeout': 'The export request timed out; the Host may still be copying. Check the destination file before retrying.',
     }
 
     return {
