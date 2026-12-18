@@ -1,0 +1,490 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>峰谷计费</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    min-height: 100%;
+    background: var(--dsh-theme-background, #16171b);
+    color: var(--dsh-theme-text, #f9fafb);
+    font-family: -apple-system, "PingFang SC", "Helvetica Neue", system-ui, sans-serif;
+    font-size: 15px;
+    line-height: 1.5;
+    -webkit-text-size-adjust: 100%;
+  }
+  .page { padding: 14px 16px calc(24px + var(--dsh-safe-bottom, 0px)); }
+  .head { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 14px; }
+  .head-main { min-width: 0; flex: 1; }
+  .head-title { font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .head-sub { margin-top: 2px; font-size: 12px; color: var(--dsh-theme-text-muted, #9aa0aa); }
+  .head-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+  .switch {
+    display: inline-flex; align-items: center; padding: 1px;
+    border: 0.5px solid var(--dsh-theme-border, #3a3d44); border-radius: 999px;
+    background: transparent; color: var(--dsh-theme-text-muted, #9aa0aa);
+    font: inherit; font-size: 11px; line-height: 16px; cursor: pointer;
+  }
+  .switch span { min-width: 20px; padding: 1px 4px; border-radius: 999px; text-align: center; }
+  .switch span[data-active="true"] { background: var(--dsh-theme-surface, #22242a); color: var(--dsh-theme-text, #f9fafb); }
+  .icon {
+    width: 30px; height: 30px; flex: none; padding: 0;
+    border: 0.5px solid var(--dsh-theme-border, #3a3d44); border-radius: 999px;
+    background: transparent; color: var(--dsh-theme-text-secondary, #c8ccd4);
+    font: inherit; font-size: 15px; line-height: 28px; cursor: pointer;
+  }
+  .icon[disabled] { opacity: 0.4; }
+  .card {
+    padding: 16px;
+    border: 0.5px solid var(--dsh-theme-border, #3a3d44);
+    border-radius: 14px;
+    background: var(--dsh-theme-surface, #1d1f24);
+  }
+  .card-label { font-size: 12px; color: var(--dsh-theme-text-muted, #9aa0aa); }
+  .cost { margin-top: 2px; font-size: 30px; font-weight: 600; letter-spacing: -0.5px; font-variant-numeric: tabular-nums; }
+  .split { margin-top: 2px; font-size: 12px; color: var(--dsh-theme-text-secondary, #c8ccd4); font-variant-numeric: tabular-nums; }
+  .split i { margin: 0 6px; font-style: normal; color: var(--dsh-theme-text-muted, #9aa0aa); }
+  .rule { margin: 14px 0; border-top: 0.5px solid var(--dsh-theme-border, #3a3d44); }
+  .rows { display: grid; grid-template-columns: minmax(80px, 1fr) max-content max-content; gap: 8px 14px; margin: 0; font-size: 13px; }
+  .rows dt { margin: 0; color: var(--dsh-theme-text-muted, #9aa0aa); }
+  .rows dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .rows dd.tok { color: var(--dsh-theme-text-secondary, #c8ccd4); }
+  .models { font-size: 12px; color: var(--dsh-theme-text-muted, #9aa0aa); word-break: break-all; }
+  .note { margin: 12px 0 0; font-size: 11px; line-height: 1.6; color: var(--dsh-theme-text-muted, #9aa0aa); }
+  .list { display: flex; flex-direction: column; gap: 8px; }
+  .row-item {
+    display: flex; align-items: center; gap: 10px; width: 100%; padding: 12px 14px;
+    border: 0.5px solid var(--dsh-theme-border, #3a3d44); border-radius: 12px;
+    background: var(--dsh-theme-surface, #1d1f24); color: inherit; font: inherit; text-align: left; cursor: pointer;
+  }
+  .row-item .row-main { min-width: 0; flex: 1; }
+  .row-item .row-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row-item .row-sub { font-size: 12px; color: var(--dsh-theme-text-muted, #9aa0aa); }
+  .row-item .row-cost { flex: none; font-variant-numeric: tabular-nums; color: var(--dsh-theme-text-secondary, #c8ccd4); }
+  .back { margin: 0 0 10px; padding: 0; border: 0; background: transparent; color: var(--dsh-theme-primary, #6a9bff); font: inherit; font-size: 13px; cursor: pointer; }
+  .state { padding: 36px 8px; text-align: center; font-size: 13px; color: var(--dsh-theme-text-muted, #9aa0aa); }
+  .state.error { color: var(--dsh-theme-danger, #ff6b6b); }
+  .diag {
+    margin: 18px 0 0; padding: 10px 12px;
+    border: 0.5px dashed var(--dsh-theme-border, #3a3d44); border-radius: 10px;
+    font-size: 11px; line-height: 1.6; color: var(--dsh-theme-text-muted, #9aa0aa);
+    word-break: break-all; white-space: pre-wrap;
+  }
+  .diag b { color: var(--dsh-theme-text-secondary, #c8ccd4); font-weight: 500; }
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="head">
+    <div class="head-main">
+      <div class="head-title" id="title">峰谷计费</div>
+      <div class="head-sub" id="sub">正在读取…</div>
+    </div>
+    <div class="head-actions">
+      <button class="switch" id="currency" type="button" aria-label="切换货币"></button>
+      <button class="icon" id="refresh" type="button" aria-label="刷新">↻</button>
+    </div>
+  </header>
+  <main id="body"></main>
+  <div class="diag" id="diag"></div>
+</div>
+<script>
+(function () {
+  'use strict'
+
+  var API = '/api/usage-billing/summary'
+  var CURRENCY_KEY = 'usage-billing.currency'
+
+  var FALLBACK_PRICES = {
+    'deepseek-flash': {
+      cny: { peak: { hit: 0.04, miss: 2, output: 8 }, offPeak: { hit: 0.02, miss: 1, output: 4 } },
+      usd: { peak: { hit: 0.006, miss: 0.3, output: 1.2 }, offPeak: { hit: 0.003, miss: 0.15, output: 0.6 } }
+    },
+    'deepseek-v4-pro': {
+      cny: { peak: { hit: 0.3, miss: 9, output: 27 }, offPeak: { hit: 0.15, miss: 4.5, output: 13.5 } },
+      usd: { peak: { hit: 0.044, miss: 1.32, output: 3.96 }, offPeak: { hit: 0.022, miss: 0.66, output: 1.98 } }
+    }
+  }
+  var ALIASES = {
+    'deepseek-v4-flash': 'deepseek-flash',
+    'deepseek-v4-flash-vision-exp': 'deepseek-flash',
+    'deepseek-v4-pro-0813': 'deepseek-v4-pro'
+  }
+
+  var env = (window.__DSH_EXTENSION__ && window.__DSH_EXTENSION__.env) || {}
+  var state = {
+    prices: FALLBACK_PRICES,
+    sessions: [],
+    currency: readCurrency(),
+    loading: true,
+    error: null,
+    sessionId: env.conversationId || null,
+    fromConversation: Boolean(env.conversationId),
+    lastLoadedAt: 0,
+    diag: { mode: '未发起', url: '', result: '' }
+  }
+
+  function readCurrency() {
+    try {
+      var saved = window.localStorage.getItem(CURRENCY_KEY)
+      return saved === 'usd' ? 'usd' : 'cny'
+    } catch (error) {
+      return 'cny'
+    }
+  }
+
+  function saveCurrency(value) {
+    try { window.localStorage.setItem(CURRENCY_KEY, value) } catch (error) { /* 存不了就用这一次 */ }
+  }
+
+  /** 现场诊断行只在开发者手动打开时出现（见 renderDiag）。 */
+  function debugEnabled() {
+    try { return window.localStorage.getItem('usage-billing.debug') === '1' } catch (error) { return false }
+  }
+
+  function hasOwn(object, key) {
+    return Object.prototype.hasOwnProperty.call(object, key)
+  }
+
+  function priceFor(model) {
+    if (hasOwn(state.prices, model)) return state.prices[model]
+    var alias = hasOwn(ALIASES, model) ? ALIASES[model] : undefined
+    if (alias !== undefined && hasOwn(state.prices, alias)) return state.prices[alias]
+    return hasOwn(state.prices, 'deepseek-flash') ? state.prices['deepseek-flash'] : FALLBACK_PRICES['deepseek-flash']
+  }
+
+  function isKnownModel(model) {
+    if (hasOwn(state.prices, model)) return true
+    return hasOwn(ALIASES, model) && hasOwn(state.prices, ALIASES[model])
+  }
+
+  function money(value, currency) {
+    var symbol = currency === 'usd' ? '$' : '¥'
+    if (!isFinite(value)) value = 0
+    // Smallest non-zero readings would otherwise print as `¥0.000` and read
+    // like an empty conversation; say "less than the smallest digit" instead.
+    if (value > 0 && value < 0.0001) return symbol + '<0.0001'
+    var abs = Math.abs(value)
+    var digits = abs > 0 && abs < 0.01 ? 4 : (abs < 1 ? 3 : 2)
+    return symbol + value.toFixed(digits)
+  }
+
+  function count(value) {
+    var digits = String(Math.max(0, Math.round(value || 0)))
+    var out = ''
+    for (var index = 0; index < digits.length; index += 1) {
+      var left = digits.length - index
+      out += digits.charAt(index)
+      if (left > 1 && (left - 1) % 3 === 0) out += ','
+    }
+    return out
+  }
+
+  function pad(value) { return value < 10 ? '0' + value : String(value) }
+
+  function timeText(ms) {
+    if (!ms) return ''
+    var date = new Date(ms)
+    return (date.getMonth() + 1) + '月' + date.getDate() + '日 ' + pad(date.getHours()) + ':' + pad(date.getMinutes())
+  }
+
+  /** One row's second line: the project folder, then when the session started. */
+  function subLine(session) {
+    var parts = []
+    if (session && session.project) parts.push(session.project)
+    var when = timeText(session && session.createdAt)
+    if (when) parts.push(when)
+    return parts.join(' · ')
+  }
+
+  /** Same arithmetic as the desktop dialog: price each bucket by its model and period. */
+  function costsFromTotals(totals, currency) {
+    var result = {
+      cost: { uncached: 0, cacheRead: 0, cacheWrite: 0, output: 0, peak: 0, offPeak: 0, total: 0 },
+      tokens: { uncached: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
+      models: [],
+      unknownModels: []
+    }
+    var models = totals && typeof totals === 'object' ? Object.keys(totals) : []
+    for (var index = 0; index < models.length; index += 1) {
+      var model = models[index]
+      var periods = totals[model]
+      if (periods === null || typeof periods !== 'object') continue
+      result.models.push(model)
+      if (!isKnownModel(model)) result.unknownModels.push(model)
+      var table = priceFor(model)[currency]
+      for (var pass = 0; pass < 2; pass += 1) {
+        var period = pass === 0 ? 'peak' : 'offPeak'
+        var sample = periods[period]
+        if (sample === null || typeof sample !== 'object') continue
+        var rate = table[period]
+        var uncached = (sample.uncachedInputTokens || 0) * rate.miss / 1000000
+        var cacheRead = (sample.cacheReadTokens || 0) * rate.hit / 1000000
+        var cacheWrite = (sample.cacheWriteTokens || 0) * rate.miss / 1000000
+        var output = (sample.outputTokens || 0) * rate.output / 1000000
+        result.cost.uncached += uncached
+        result.cost.cacheRead += cacheRead
+        result.cost.cacheWrite += cacheWrite
+        result.cost.output += output
+        result.cost[period] += uncached + cacheRead + cacheWrite + output
+        result.tokens.uncached += sample.uncachedInputTokens || 0
+        result.tokens.cacheRead += sample.cacheReadTokens || 0
+        result.tokens.cacheWrite += sample.cacheWriteTokens || 0
+        result.tokens.output += sample.outputTokens || 0
+      }
+    }
+    result.cost.total = result.cost.peak + result.cost.offPeak
+    return result
+  }
+
+  function escapeHtml(text) {
+    return String(text === undefined || text === null ? '' : text)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+  }
+
+  function humanError(error) {
+    var code = error && error.code
+    if (code === 'service-unknown' || code === 'service-unavailable') {
+      return '电脑上的插件还没登记这条取数通道，重启一次 DSH 再试。'
+    }
+    if (code === 'path-not-allowed') return '插件没有放行这个路径，需要更新插件版本。'
+    if (code === 'device-offline' || code === 'not-connected') return '这台电脑现在没连上，回到 App 主界面确认连接。'
+    if (error && error.message) return error.message
+    return '取数失败，稍后点右上角刷新再试。'
+  }
+
+  /**
+   * Ask the Host for the numbers.
+   *
+   * Two routes into the same channel: the explicit `__dshHostFetch(service,
+   * path)` entry, and the plain `fetch('/api/…')` the App rewrites. The
+   * explicit one is tried first because it names the service, so a missing
+   * declaration fails with a clear code instead of a bare network error.
+   */
+  function fetchSummary() {
+    var url = API
+    if (state.sessionId) url += '?session=' + encodeURIComponent(state.sessionId)
+    var explicit = typeof window.__dshHostFetch === 'function'
+    state.diag = { mode: explicit ? 'host.data 显式入口' : '页面 fetch', url: url, result: '等待回包…' }
+
+    var request
+    if (explicit) {
+      request = Promise.resolve(window.__dshHostFetch('usage-billing', url, { method: 'GET' }))
+    } else {
+      var controller = typeof AbortController === 'function' ? new AbortController() : null
+      var timer = controller ? setTimeout(function () { controller.abort() }, 15000) : null
+      request = fetch(url, {
+        method: 'GET',
+        headers: { accept: 'application/json' },
+        signal: controller ? controller.signal : undefined
+      }).then(function (response) {
+        if (timer) clearTimeout(timer)
+        return response
+      }, function (error) {
+        if (timer) clearTimeout(timer)
+        throw error
+      })
+    }
+
+    return request.then(function (response) {
+      state.diag.result = 'HTTP ' + (response && response.status)
+      if (!response || typeof response.text !== 'function') return null
+      return response.text().then(function (text) {
+        var trimmed = String(text || '').trim()
+        if (trimmed.charAt(0) !== '{') {
+          state.diag.result += ' · 正文不是 JSON：' + trimmed.slice(0, 120)
+          return null
+        }
+        try { return JSON.parse(trimmed) } catch (error) {
+          state.diag.result += ' · JSON 解析失败'
+          return null
+        }
+      })
+    }).then(function (data) {
+      var failure = data && data.ok === true ? null : (data || { code: 'bad-response' })
+      if (failure) {
+        state.diag.result += ' · ' + (failure.code || 'bad-response') + (failure.message ? '：' + failure.message : '')
+        var err = new Error(failure.message || '取数失败')
+        err.code = failure.code
+        throw err
+      }
+      state.diag.result += ' · ok，' + (Array.isArray(data.sessions) ? data.sessions.length : 0) + ' 条会话'
+      state.prices = data.prices && typeof data.prices === 'object' ? data.prices : FALLBACK_PRICES
+      state.sessions = Array.isArray(data.sessions) ? data.sessions : []
+      state.lastLoadedAt = Date.now()
+    }, function (error) {
+      state.diag.result = '请求失败：' + ((error && (error.code || error.message)) || String(error))
+      throw error
+    })
+  }
+
+  function renderDiag() {
+    var node = document.getElementById('diag')
+    if (!node) return
+    // 排查用的现场行：默认收起来，需要时在控制台开一次
+    // `localStorage.setItem('usage-billing.debug', '1')` 再刷新。
+    if (!debugEnabled()) { node.style.display = 'none'; return }
+    node.style.display = ''
+    var info = window.__DSH_EXTENSION__ || {}
+    var lines = []
+    lines.push('<b>连接</b> ' + (info.env && info.env.hasDevice ? '已连电脑' : '没连电脑（hasDevice=false）')
+      + ' · <b>会话</b> ' + escapeHtml(info.env && info.env.conversationId ? info.env.conversationId : '无')
+      + ' · <b>能力</b> ' + escapeHtml((info.capabilities || []).join(' ') || '无'))
+    lines.push('<b>取数</b> ' + escapeHtml(state.diag.mode) + ' ' + escapeHtml(state.diag.url))
+    if (state.diag.result) lines.push('<b>结果</b> ' + escapeHtml(state.diag.result))
+    node.innerHTML = lines.join('\n')
+  }
+
+  function load() {
+    state.loading = true
+    state.error = null
+    render()
+    fetchSummary().catch(function (error) {
+      state.error = error
+    }).then(function () {
+      state.loading = false
+      render()
+    })
+  }
+
+  function currentSession() {
+    if (!state.sessionId) return null
+    for (var index = 0; index < state.sessions.length; index += 1) {
+      if (state.sessions[index].id === state.sessionId) return state.sessions[index]
+    }
+    return null
+  }
+
+  function renderDetail() {
+    var session = currentSession()
+    if (!session) {
+      return '<div class="state">这条会话现在没有开着。先在手机上打开它，再回到这一页。</div>'
+    }
+    var priced = costsFromTotals(session.totals, state.currency)
+    var cost = priced.cost
+    var empty = cost.total === 0
+    var html = ''
+    if (!state.fromConversation) {
+      html += '<button class="back" id="back" type="button">‹ 全部会话</button>'
+    }
+    html += '<section class="card">'
+    html += '<div class="card-label">本会话及子代理总费用' + (empty ? '（还没有计过费）' : '') + '</div>'
+    html += '<div class="cost">' + money(cost.total, state.currency) + '</div>'
+    html += '<div class="split">峰时 ' + money(cost.peak, state.currency) + '<i>·</i>谷时 ' + money(cost.offPeak, state.currency) + '</div>'
+    html += '<div class="rule"></div>'
+    html += '<dl class="rows">'
+    html += '<div><dt>缓存命中</dt><dd class="tok">' + count(priced.tokens.cacheRead) + '</dd><dd>' + money(cost.cacheRead, state.currency) + '</dd></div>'
+    html += '<div><dt>未命中输入</dt><dd class="tok">' + count(priced.tokens.uncached) + '</dd><dd>' + money(cost.uncached, state.currency) + '</dd></div>'
+    html += '<div><dt>缓存写入</dt><dd class="tok">' + count(priced.tokens.cacheWrite) + '</dd><dd>' + money(cost.cacheWrite, state.currency) + '</dd></div>'
+    html += '<div><dt>输出</dt><dd class="tok">' + count(priced.tokens.output) + '</dd><dd>' + money(cost.output, state.currency) + '</dd></div>'
+    html += '</dl>'
+    if (priced.models.length > 0) {
+      html += '<div class="rule"></div>'
+      html += '<div class="models">参与计价：' + escapeHtml(priced.models.join(' · ')) + '</div>'
+    }
+    html += '</section>'
+    if (priced.unknownModels.length > 0) {
+      html += '<p class="note">模型 ' + escapeHtml(priced.unknownModels.join(' / ')) + ' 未内置价目，金额按 deepseek-flash 估算。</p>'
+    }
+    html += '<p class="note">峰时＝北京时间周一至周五 09:00–12:00、14:00–18:00，已排除 2025–2026 年法定节假日，其余为谷时。子代理费用已计入所属父会话。数字是估算，不是账单。</p>'
+    return html
+  }
+
+  function renderList() {
+    if (state.sessions.length === 0) {
+      return '<div class="state">现在没有产生过用量的会话。先用一条对话跑一轮，再回来看费用。</div>'
+    }
+    var html = '<div class="list">'
+    for (var index = 0; index < state.sessions.length; index += 1) {
+      var session = state.sessions[index]
+      var priced = costsFromTotals(session.totals, state.currency)
+      html += '<button class="row-item" type="button" data-session="' + escapeHtml(session.id) + '">'
+      html += '<span class="row-main"><span class="row-title">' + escapeHtml(session.title || '未命名会话') + '</span>'
+      html += '<span class="row-sub">' + escapeHtml(subLine(session)) + '</span></span>'
+      html += '<span class="row-cost">' + money(priced.cost.total, state.currency) + '</span>'
+      html += '</button>'
+    }
+    html += '</div>'
+    html += '<p class="note">只列出产生过用量的顶层会话，空对话不占一行；子代理费用并入所属父会话，不单独列行。点一条看峰谷拆分。</p>'
+    return html
+  }
+
+  function render() {
+    var body = document.getElementById('body')
+    var sub = document.getElementById('sub')
+    var currency = document.getElementById('currency')
+    var refresh = document.getElementById('refresh')
+
+    currency.innerHTML = '<span data-active="' + (state.currency === 'cny') + '">¥</span><span data-active="' + (state.currency === 'usd') + '">$</span>'
+    refresh.disabled = state.loading
+    renderDiag()
+
+    if (state.loading && state.sessions.length === 0) {
+      sub.textContent = '正在读取这台电脑上的用量…'
+      body.innerHTML = '<div class="state">正在读取…</div>'
+      return
+    }
+    if (state.error) {
+      sub.textContent = ''
+      body.innerHTML = '<div class="state error">' + escapeHtml(humanError(state.error)) + '</div>'
+      return
+    }
+    if (state.sessionId) {
+      var session = currentSession()
+      sub.textContent = (session ? (session.title || '未命名会话') : '这条会话')
+        + (session && session.project ? ' · ' + session.project : '')
+        + (state.lastLoadedAt ? ' · ' + timeText(state.lastLoadedAt) + ' 更新' : '')
+      body.innerHTML = renderDetail()
+      bindDetail()
+    } else {
+      sub.textContent = state.sessions.length + ' 条会话' + (state.lastLoadedAt ? ' · ' + timeText(state.lastLoadedAt) + ' 更新' : '')
+      body.innerHTML = renderList()
+      bindList()
+    }
+  }
+
+  function bindList() {
+    var buttons = document.querySelectorAll('[data-session]')
+    for (var index = 0; index < buttons.length; index += 1) {
+      buttons[index].addEventListener('click', function (event) {
+        var id = event.currentTarget.getAttribute('data-session')
+        if (!id) return
+        state.sessionId = id
+        state.fromConversation = false
+        load()
+      })
+    }
+  }
+
+  function bindDetail() {
+    var back = document.getElementById('back')
+    if (back) {
+      back.addEventListener('click', function () {
+        state.sessionId = null
+        state.fromConversation = false
+        load()
+      })
+    }
+  }
+
+  document.getElementById('currency').addEventListener('click', function () {
+    state.currency = state.currency === 'cny' ? 'usd' : 'cny'
+    saveCurrency(state.currency)
+    render()
+  })
+  document.getElementById('refresh').addEventListener('click', function () {
+    if (state.loading) return
+    load()
+  })
+
+  load()
+})()
+</script>
+</body>
+</html>

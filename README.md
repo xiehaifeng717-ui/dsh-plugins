@@ -9,7 +9,7 @@
 | 插件 | 版本 | 功能 | 安装标识 |
 |---|---|---|---|
 | [office-studio](packages/office-studio) | 0.2.2 | 会话**右侧栏**的文档制作台：填需求 → 当前会话的 agent 用 office 技能生成 Word/Excel/PowerPoint/Markdown → 内嵌预览 → 导出时选路径 | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/office-studio` |
-| [usage-billing](packages/usage-billing) | 2.1.2 | 输入框 Token 用量弹窗的峰谷计价（RMB / USD），以及侧栏每个会话的花费徽标 | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/usage-billing` |
+| [usage-billing](packages/usage-billing) | 2.5.0 | 输入框 Token 用量弹窗的峰谷计价（RMB / USD）、侧栏每个会话的花费徽标，以及手机端峰谷计费扩展页 | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/usage-billing` |
 | [dsh-calendar](packages/dsh-calendar) | 1.6.10 | 日历 + 滚动 365 天 Token 活动热力图（含账户级 Platform 用量） | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/dsh-calendar` |
 | [disk-cleaner](packages/disk-cleaner) | 0.1.3 | 右侧栏磁盘清理：只读扫描大文件，授权 + 二次确认后移动或永久删除；透明面板、无 agent 工具 | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/disk-cleaner` |
 | [whale-pet](packages/whale-pet) | 0.7.0 | Windows 桌面大肥鱼（鲸鱼娘）桌宠：三视图拖动转身、拖拽惯性/落地 Q 弹/摇晃头晕、三档缩放、本地台词、自动散步、安静时段、番茄钟/喝水/整点提醒、眨眼/歪头/打盹/坐下/摸头/边缘探头、生日与节日彩蛋、DSH 状态气泡与任务提醒、本机任务提示音、点击提醒回到会话、全屏自动隐藏 | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/whale-pet` |

@@ -1,0 +1,18 @@
+{
+  "name": "峰谷计费",
+  "version": "2.4.0",
+  "apiVersion": "1",
+  "main": "index.html",
+  "windowName": "峰谷计费",
+  "description": "在手机上看某条会话的 Token 费用：按每次请求的实际模型与峰谷时段估算，子代理费用计入所属父会话，可在人民币与美元之间切换。数据只来自你配对的那台电脑。",
+  "entry": {
+    "name": "峰谷计费",
+    "slot": "normal"
+  },
+  "hostData": {
+    "service": "usage-billing",
+    "match": [
+      "/api/usage-billing/"
+    ]
+  }
+}

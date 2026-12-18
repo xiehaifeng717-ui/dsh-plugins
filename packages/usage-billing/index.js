@@ -1,5 +1,5 @@
 /**
- * Host half of usage-billing 2.1.2.
+ * Host half of usage-billing 2.5.0.
  *
  * Registers one client-visible session projection that folds every settled
  * model attempt by its completion time and its actual model:
@@ -16,11 +16,15 @@
  * the currency switch.
  */
 
+import { PRICES } from './pricing.js'
+
 /** Required service: the session projection registry. */
 export const inject = ['sessionProjections']
 
 /** Subtree totals route and the bound for one on-demand tree read. */
 const SUBTREE_TOTALS_PATH = '/usage-billing/subtree-totals'
+/** Same-origin per-session summary consumed by the bundled mobile extension. */
+const ROUTE_SUMMARY = '/api/usage-billing/summary'
 const SUBTREE_READ_TIMEOUT_MS = 20_000
 
 /** The four disjoint billing buckets. */
@@ -538,9 +542,64 @@ function sendJson(res, status, payload) {
   res.end(JSON.stringify(payload))
 }
 
+/** The last segment of a session's working directory, used as the project label. */
+function projectOf(session) {
+  const cwd = session?.header?.cwd
+  if (typeof cwd !== 'string' || cwd.length === 0) return ''
+  const parts = cwd.split(/[\\/]+/).filter(Boolean)
+  return parts[parts.length - 1] || cwd
+}
+
 /**
- * Mount the projection. The registration is owned by this plugin's fiber, so
- * unloading the plugin removes the client view again.
+ * The conversation's title, as the app itself shows it.
+ *
+ * `sessionTitle` is the host's log-backed title fold; reading it here keeps the
+ * billing row matching the conversation the user recognises. It is an optional
+ * service — a host without it falls back to the project folder name, which at
+ * least separates two sessions from different workspaces.
+ */
+function titleOf(session, titles) {
+  try {
+    const snapshot = titles && typeof titles.get === 'function' ? titles.get(session) : undefined
+    const title = typeof snapshot?.title === 'string' ? snapshot.title.trim() : ''
+    if (title) return title
+  } catch { /* 标题服务坏了不该让整条路由失败 */ }
+  return projectOf(session) || '未命名会话'
+}
+
+/** Read the billing totals of one live session, or an empty view when nothing is billed yet. */
+function totalsOf(projections, session) {
+  const snapshot = projections.getProjections(session, ['usageBilling'])
+  const value = snapshot?.values?.usageBilling
+  return value !== null && typeof value === 'object' ? value : {}
+}
+
+/**
+ * Whether any bucket of any model holds a non-zero count.
+ *
+ * A conversation that was opened and closed without a model call has no
+ * buckets at all, and one whose request failed may still end up at zero. Those
+ * sessions are real, but they are noise in a cost list: the phone would draw a
+ * row reading `¥0.000` for every empty chat.
+ */
+function hasUsage(totals) {
+  for (const model of Object.keys(totals || {})) {
+    const periods = totals[model]
+    if (periods === null || typeof periods !== 'object') continue
+    for (const period of ['peak', 'offPeak']) {
+      const sample = periods[period]
+      if (sample === null || typeof sample !== 'object') continue
+      if (BUCKETS.some(key => (sample[key] ?? 0) > 0)) return true
+    }
+  }
+  return false
+}
+
+/**
+ * Mount the projection, the subtree totals route used by the desktop client,
+ * and the summary route used by the bundled mobile extension. All
+ * registrations are owned by this plugin's fiber, so unloading the plugin
+ * removes them again.
  * @param {object} ctx - Host plugin context.
  */
 export async function apply(ctx) {
@@ -604,5 +663,66 @@ export async function apply(ctx) {
         }
       },
     }), 'usage-billing: subtree totals route')
+  })
+
+  // Mobile extension: serve the same billing tree numbers plus the metadata
+  // the phone page needs to list conversations. The route stays under
+  // `/api/usage-billing/` so the App's `host.data` channel can allow it.
+  ctx.inject(['webServer'], (scope) => {
+    scope.effect(() => scope.webServer.register({
+      kind: 'exact',
+      path: ROUTE_SUMMARY,
+      handler: async (req, res) => {
+        try {
+          const url = new URL(req.url || ROUTE_SUMMARY, 'http://127.0.0.1')
+          const wanted = url.searchParams.get('session')
+          const single = wanted !== null && wanted !== ''
+          const titles = typeof ctx.get === 'function' ? ctx.get('sessionTitle') : undefined
+          const live = typeof sessions?.list === 'function' ? sessions.list() : []
+          const liveIds = new Set(live.map(session => String(session.id)))
+          // Reuse the desktop subtree read so subagent usage (including
+          // multi-level subagents) is folded into its parent conversation here
+          // too. If the aggregate is unavailable, fall back to each live
+          // session's own projection rather than breaking the mobile page.
+          let trees = null
+          try { trees = await readUsageTree() } catch { trees = null }
+          const rows = []
+          for (const session of live) {
+            const id = String(session.id)
+            if (single && wanted !== id) continue
+            const parentSession = session?.header?.parentSession
+              ? String(session.header.parentSession)
+              : null
+            const origin = session?.header?.origin ?? null
+            const folded = trees !== null && trees.has(id)
+            // In the standalone list a subagent's cost already appears inside
+            // its parent row, so do not draw it a second time. An orphan
+            // subagent (parent missing or unreadable) stays visible, and an
+            // explicit `?session=<childId>` is always honored.
+            if (!single && folded && origin === 'subagent' && parentSession !== null
+              && trees.has(parentSession) && liveIds.has(parentSession)) continue
+            const totals = folded ? trees.get(id) : totalsOf(ctx.sessionProjections, session)
+            if (!single && !hasUsage(totals)) continue
+            rows.push({
+              id,
+              title: titleOf(session, titles),
+              project: projectOf(session),
+              createdAt: session?.header?.createdAt ?? 0,
+              parentSession,
+              origin,
+              totals,
+            })
+          }
+          rows.sort((left, right) => right.createdAt - left.createdAt)
+          return sendJson(res, 200, { ok: true, prices: PRICES, sessions: rows })
+        } catch (error) {
+          return sendJson(res, 500, {
+            ok: false,
+            code: 'usage-billing-failed',
+            message: error instanceof Error ? error.message : '读取用量失败',
+          })
+        }
+      },
+    }), 'usage-billing: mobile summary route')
   })
 }

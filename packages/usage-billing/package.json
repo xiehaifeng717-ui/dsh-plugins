@@ -1,28 +1,46 @@
 {
   "name": "@xiehaifeng717-ui/usage-billing",
-  "version": "2.1.2",
+  "version": "2.5.0",
   "license": "MIT",
-  "repository": { "type": "git", "url": "https://github.com/xiehaifeng717-ui/dsh-plugins.git", "directory": "packages/usage-billing" },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/xiehaifeng717-ui/dsh-plugins.git",
+    "directory": "packages/usage-billing"
+  },
   "private": true,
   "type": "module",
-  "description": "Model-aware peak/off-peak RMB/USD billing in the composer Token usage dialog, plus a sidebar Session spend badge.",
+  "description": "Model-aware peak/off-peak RMB/USD billing in the composer Token usage dialog, sidebar Session spend badges, and the bundled DSH mobile extension.",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
-    "./icon": "./icon.svg"
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
   },
   "files": [
     "index.js",
+    "pricing.js",
     "client.js",
     "cordis.patch.yml",
     "README.md",
     "INSTALL.md",
     "locale/*.json",
-    "icon.svg"
+    "icon.svg",
+    "extensions/**"
+  ],
+  "dshMobileExtensions": "extensions",
+  "dshMobileDataServices": [
+    {
+      "service": "usage-billing",
+      "allow": [
+        "/api/usage-billing/"
+      ]
+    }
   ],
   "dsh": {
-    "bundle": { "patch": "./cordis.patch.yml" },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
     "client": {
       "platform": "web",
       "immediately": true,
