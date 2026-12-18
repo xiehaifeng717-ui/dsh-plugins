@@ -15,6 +15,7 @@ window.__ModuleLoader__.load({
     const { useEffect, useLayoutEffect, useMemo, useRef, useState } = React
     const h = React.createElement
     const NS = 'dsh-calendar'
+    const LOCAL_ACTIVITY_URL = '/dsh-calendar/local-activity'
 
     /** First and last navigable month, as 0-based month indexes. */
     const MIN_MONTH = 2025 * 12
@@ -405,10 +406,15 @@ window.__ModuleLoader__.load({
         }
       }, [open, showTokens])
       const sessions = useSessions(state => state)
+      const sessionsRunning = useMemo(
+        () => Object.values(sessions?.byId ?? {}).some(row => row?.running === true),
+        [sessions],
+      )
+      const hostDays = useLocalActivityTotals(open && showTokens, sessionsRunning)
       const todayKey = `${today.year}-${pad2(today.month + 1)}-${pad2(today.day)}`
       const tokenDays = useMemo(() => {
         if (!showTokens) return {}
-        const local = activityDaysOf(sessions, '0000-01-01', '9999-12-31')
+        const local = activityDaysOf(sessions, '0000-01-01', '9999-12-31', hostDays)
         return mergeActivityDays(
           account?.days ?? null,
           local,
@@ -417,7 +423,7 @@ window.__ModuleLoader__.load({
           todayKey,
           account?.complete === true,
         )
-      }, [sessions, account, showTokens, todayKey])
+      }, [sessions, account, showTokens, todayKey, hostDays])
 
       const index = clampMonth(view.year * 12 + view.month)
       const canPrev = index > MIN_MONTH
@@ -548,16 +554,21 @@ window.__ModuleLoader__.load({
      * @param {object | undefined} sessions - SessionListState from `useSessions`.
      * @param {string} startKey - inclusive first Beijing date key.
      * @param {string} endKey - inclusive last Beijing date key.
+     * @param {Record<string, number> | null} hostDays - Host totals over every local Session.
      * @returns {Record<string, number>} date key → tokens for the window.
      */
-    function activityDaysOf(sessions, startKey, endKey) {
+    function activityDaysOf(sessions, startKey, endKey, hostDays = null) {
       const totals = {}
-      if (sessions === null || sessions === undefined) return totals
-      const rows = sessions.byId ?? {}
-      for (const session of Object.values(rows)) {
-        const fromSummary = session?.projectionValues?.tokenActivity
-        const fromList = sessions.projectionsBySession?.[session?.id]?.values?.tokenActivity
-        const value = fromSummary ?? fromList
+      const aggregate = hostDays !== null && typeof hostDays === 'object'
+      if (!aggregate && (sessions === null || sessions === undefined)) return totals
+      const rows = sessions?.byId ?? {}
+      const values = aggregate
+        ? [hostDays]
+        : Object.values(rows)
+          .filter(session => session?.origin !== 'subagent')
+          .map(session => session?.projectionValues?.tokenActivity
+            ?? sessions.projectionsBySession?.[session?.id]?.values?.tokenActivity)
+      for (const value of values) {
         if (value === null || typeof value !== 'object') continue
         for (const [date, tokens] of Object.entries(value)) {
           if (typeof tokens !== 'number' || !Number.isFinite(tokens) || tokens <= 0) continue
@@ -566,6 +577,59 @@ window.__ModuleLoader__.load({
         }
       }
       return totals
+    }
+
+    /**
+     * Poll the Host's subagent-inclusive local activity only while a token view
+     * is visible. A failure drops the aggregate and retries later.
+     * @param {boolean} enabled - whether the current view shows local tokens.
+     * @param {boolean} active - whether any Session is currently running.
+     * @returns {Record<string, number> | null} combined local activity by date.
+     */
+    function useLocalActivityTotals(enabled, active) {
+      const [days, setDays] = useState(null)
+      useEffect(() => {
+        if (!enabled) {
+          setDays(null)
+          return undefined
+        }
+        let cancelled = false
+        let timer
+        let controller
+        const load = async () => {
+          controller = new AbortController()
+          const timeout = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+            ? AbortSignal.timeout(30000)
+            : undefined
+          const signal = timeout !== undefined && typeof AbortSignal.any === 'function'
+            ? AbortSignal.any([controller.signal, timeout])
+            : (timeout ?? controller.signal)
+          try {
+            const response = await fetch(LOCAL_ACTIVITY_URL, {
+              credentials: 'same-origin', cache: 'no-store', signal,
+            })
+            if (!response.ok) throw new Error(String(response.status))
+            const payload = await response.json()
+            if (cancelled) return
+            if (payload?.available === true && payload.days !== null
+              && typeof payload.days === 'object' && !Array.isArray(payload.days)) {
+              setDays(payload.days)
+            }
+          } catch {
+            // Do not keep presenting an old aggregate as current; the timer
+            // below retries and the caller falls back to live own projections.
+            if (!cancelled) setDays(null)
+          }
+          if (!cancelled) timer = setTimeout(() => { void load() }, active ? 2000 : 15000)
+        }
+        void load()
+        return () => {
+          cancelled = true
+          if (timer !== undefined) clearTimeout(timer)
+          controller?.abort()
+        }
+      }, [enabled, active])
+      return enabled ? days : null
     }
 
     /**
@@ -732,6 +796,11 @@ window.__ModuleLoader__.load({
       const sessions = useSessions(state => state)
       const sessionsRef = useRef(sessions)
       sessionsRef.current = sessions
+      const sessionsRunning = useMemo(
+        () => Object.values(sessions?.byId ?? {}).some(row => row?.running === true),
+        [sessions],
+      )
+      const hostDays = useLocalActivityTotals(true, sessionsRunning)
       const warmTries = useRef(0)
       useEffect(() => {
         if (typeof refreshSessions !== 'function') return undefined
@@ -821,7 +890,10 @@ window.__ModuleLoader__.load({
       const startKey = utcKey(new Date(startUtc))
       const endKey = utcKey(new Date(endUtc))
       const todayKey = `${today.year}-${pad2(today.month + 1)}-${pad2(today.day)}`
-      const localDays = useMemo(() => activityDaysOf(sessions, startKey, endKey), [sessions, startKey, endKey])
+      const localDays = useMemo(
+        () => activityDaysOf(sessions, startKey, endKey, hostDays),
+        [sessions, startKey, endKey, hostDays],
+      )
       const days = useMemo(
         () => mergeActivityDays(
           account.days,

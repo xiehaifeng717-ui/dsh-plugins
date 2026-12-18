@@ -225,6 +225,119 @@ async function warmActivityHistory(cache, projections, persistence, sessionData,
   if (warmed > 0) logger?.info?.(`dsh-calendar: token activity history warmed for ${warmed} session(s)`)
 }
 
+/** Host-computed local activity route and its per-request deadline. */
+const LOCAL_ACTIVITY_PATH = '/dsh-calendar/local-activity'
+const LOCAL_ACTIVITY_TIMEOUT_MS = 20_000
+
+/** Add one date → token map into another without mutating the source. */
+function addDayMap(target, source) {
+  if (!isDayMap(source)) return target
+  for (const [date, tokens] of Object.entries(source)) {
+    if (tokens > 0) target[date] = (target[date] ?? 0) + tokens
+  }
+  return target
+}
+
+/**
+ * Read one Session's own daily map, using live projections, a fresh checkpoint,
+ * or a read-only open of the stored log when the cache is absent or stale.
+ * @param {string} id - Session id.
+ * @param {Map<string, object>} stored - stored list snapshots by id.
+ * @param {Map<string, {version: string, days: object}>} coldCache - per-instance cache.
+ * @param {object} services - Host persistence, data, store and projection services.
+ * @param {AbortSignal} signal - storage read cancellation.
+ * @returns {Promise<object>} the Session's own date map.
+ */
+async function readActivityDays(id, stored, coldCache, services, signal) {
+  const { projections, sessionData, sessions } = services
+  const live = typeof sessions.get === 'function' ? sessions.get(id) : undefined
+  if (live !== undefined) {
+    const snapshot = projections.getProjections(live, ['tokenActivity'])
+    if (snapshot?.error !== undefined) throw snapshot.error
+    return snapshot?.values?.tokenActivity ?? {}
+  }
+  const snapshot = stored.get(id)
+  if (snapshot === undefined || snapshot.formatStatus === 'migration-required') return {}
+  const eventCount = snapshot.eventCount
+  const revision = typeof snapshot.revision === 'string' ? snapshot.revision : undefined
+  const version = revision ?? (typeof eventCount === 'number' ? `count:${eventCount}` : undefined)
+  const cachedCold = coldCache.get(id)
+  if (cachedCold !== undefined && version !== undefined && cachedCold.version === version) {
+    return cachedCold.days
+  }
+  let cached
+  try {
+    cached = projections.getProjectionsFromCache?.(snapshot.header, ['tokenActivity'])
+  } catch {
+    cached = undefined
+  }
+  const cachedSeq = cached?.meta?.tokenActivity?.seq
+  if (cached?.values?.tokenActivity !== undefined
+    && typeof eventCount === 'number' && typeof cachedSeq === 'number' && cachedSeq >= eventCount - 1) {
+    const days = cached.values.tokenActivity
+    if (version !== undefined) coldCache.set(id, { version, days })
+    return days
+  }
+  const data = await sessionData.open(id, { mode: 'read', signal })
+  const projection = projections.getProjections(data, ['tokenActivity'])
+  if (projection?.error !== undefined) throw projection.error
+  const days = projection?.values?.tokenActivity ?? {}
+  if (version !== undefined) coldCache.set(id, { version, days })
+  return days
+}
+
+/**
+ * Read all known Sessions and sum each Session's own activity exactly once.
+ * This intentionally does not depend on client list visibility or on parent
+ * links: every live or stored local Session contributes its own projection,
+ * and inherited prefixes were already skipped by that projection.
+ * @param {object} services - Host persistence, data, store and projection services.
+ * @param {Map<string, {version: string, days: object}>} coldCache - read cache.
+ * @param {AbortSignal} signal - read cancellation.
+ * @returns {Promise<object | null>} date map, or null when a service is unavailable.
+ */
+async function collectActivityTotals(services, coldCache, signal) {
+  const { projections, persistence, sessionData, sessions } = services
+  if (persistence === undefined || sessionData === undefined || sessions === undefined
+    || typeof persistence.list !== 'function' || typeof sessionData.open !== 'function'
+    || typeof sessions.get !== 'function' || typeof projections.getProjections !== 'function') return null
+  const snapshots = await persistence.list({ signal })
+  const stored = new Map()
+  const headers = new Map()
+  for (const snapshot of snapshots) {
+    const header = snapshot?.header
+    if (typeof header?.id !== 'string') continue
+    stored.set(header.id, snapshot)
+    headers.set(header.id, header)
+  }
+  if (typeof sessions.list === 'function') {
+    for (const live of sessions.list()) {
+      const header = live?.header
+      if (typeof header?.id === 'string' && !headers.has(header.id)) headers.set(header.id, header)
+    }
+  }
+  const ids = [...headers.keys()]
+  const ownBySession = new Map()
+  let next = 0
+  const worker = async () => {
+    while (next < ids.length) {
+      const id = ids[next]
+      next += 1
+      try {
+        ownBySession.set(id, await readActivityDays(id, stored, coldCache, services, signal))
+      } catch (error) {
+        if (signal.aborted) throw error
+        // One unreadable old Session must not hide all other local activity.
+        ownBySession.set(id, {})
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, Math.max(1, ids.length)) }, worker))
+  const totals = {}
+  for (const days of ownBySession.values()) addDayMap(totals, days)
+  return totals
+}
+
 /** Account-wide usage route served to the Token activity page. */
 const ACCOUNT_USAGE_PATH = '/dsh-calendar/account-usage'
 
@@ -606,5 +719,51 @@ export async function apply(ctx) {
         res.end(JSON.stringify(payload))
       },
     }), 'dsh-calendar: account usage route')
+  })
+
+  const coldActivityCache = new Map()
+  let localActivityInFlight
+  const readLocalActivity = () => {
+    if (localActivityInFlight !== undefined) return localActivityInFlight
+    const operation = collectActivityTotals({
+      projections: ctx.sessionProjections,
+      persistence,
+      sessionData,
+      sessions,
+    }, coldActivityCache, AbortSignal.timeout(LOCAL_ACTIVITY_TIMEOUT_MS))
+    const shared = operation.finally(() => {
+      if (localActivityInFlight === shared) localActivityInFlight = undefined
+    })
+    localActivityInFlight = shared
+    return shared
+  }
+  ctx.inject(['webServer'], (scope) => {
+    scope.effect(() => scope.webServer.register({
+      kind: 'exact',
+      path: LOCAL_ACTIVITY_PATH,
+      handler: async (req, res) => {
+        if (req.method !== 'GET') {
+          res.statusCode = 405
+          res.setHeader('allow', 'GET')
+          res.end()
+          return
+        }
+        res.setHeader('content-type', 'application/json; charset=utf-8')
+        res.setHeader('cache-control', 'no-store')
+        try {
+          const days = await readLocalActivity()
+          if (days === null) {
+            res.statusCode = 200
+            res.end(JSON.stringify({ available: false, days: {} }))
+            return
+          }
+          res.statusCode = 200
+          res.end(JSON.stringify({ available: true, days }))
+        } catch {
+          res.statusCode = 500
+          res.end(JSON.stringify({ error: 'local-activity-failed' }))
+        }
+      },
+    }), 'dsh-calendar: local activity route')
   })
 }
