@@ -21,6 +21,7 @@ window.__ModuleLoader__.load({
     const { useEffect, useLayoutEffect, useMemo, useRef, useState } = React
     const h = React.createElement
     const NS = 'usage-billing'
+    const SUBTREE_TOTALS_URL = '/usage-billing/subtree-totals'
 
     /**
      * Published DeepSeek prices per 1M tokens, keyed by model then currency and
@@ -129,6 +130,144 @@ window.__ModuleLoader__.load({
       d: 'M3.2 7.8v3.6c0 1.1 2.15 2 4.8 2s4.8-.9 4.8-2V7.8',
       fill: 'none', stroke: 'currentColor', strokeWidth: 1.2, strokeLinecap: 'round',
     }))
+
+    /** Shared Host subtree totals, fetched once for every sidebar badge/pill. */
+    let treeTotalsStore = null
+    const EMPTY_TREE_TOTALS = Object.freeze({ trees: null })
+
+    function subscribeTreeTotals(listener) {
+      return treeTotalsStore === null ? () => {} : treeTotalsStore.subscribe(listener)
+    }
+
+    function getTreeTotalsSnapshot() {
+      return treeTotalsStore === null ? EMPTY_TREE_TOTALS : treeTotalsStore.getSnapshot()
+    }
+
+    function useSubtreeTotals() {
+      return React.useSyncExternalStore(subscribeTreeTotals, getTreeTotalsSnapshot, getTreeTotalsSnapshot)
+    }
+
+    /**
+     * Poll the Host's aggregated views while at least one consumer is mounted.
+     * Running Sessions refresh quickly; idle lists refresh slowly. A failed
+     * refresh drops the aggregate so callers use the live own projection.
+     * @param {object} sessions - the sessions Client service.
+     * @returns {{subscribe: Function, getSnapshot: Function, dispose: Function}} store.
+     */
+    function createTreeTotalsStore(sessions) {
+      let stopped = true
+      let timer
+      let inFlight = false
+      let dirty = false
+      let lastFetchAt = 0
+      let listUnsubscribe
+      let snapshot = EMPTY_TREE_TOTALS
+      const listeners = new Set()
+      const hasRunning = () => {
+        try {
+          const rows = sessions?.list?.getSnapshot()?.byId ?? {}
+          return Object.values(rows).some(row => row?.running === true)
+        } catch {
+          return false
+        }
+      }
+      const emit = () => {
+        for (const listener of [...listeners]) listener()
+      }
+      const schedule = (delay) => {
+        if (timer !== undefined) clearTimeout(timer)
+        timer = setTimeout(() => {
+          timer = undefined
+          void poll()
+        }, delay)
+      }
+      const poll = async () => {
+        if (stopped || inFlight) return
+        inFlight = true
+        dirty = false
+        lastFetchAt = Date.now()
+        try {
+          const signal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+            ? AbortSignal.timeout(30000)
+            : undefined
+          const response = await fetch(SUBTREE_TOTALS_URL, {
+            credentials: 'same-origin',
+            cache: 'no-store',
+            ...(signal === undefined ? {} : { signal }),
+          })
+          if (!response.ok) throw new Error(String(response.status))
+          const payload = await response.json()
+          if (stopped) return
+          if (payload?.available === true && payload.trees !== null
+            && typeof payload.trees === 'object' && !Array.isArray(payload.trees)) {
+            snapshot = { trees: payload.trees }
+            emit()
+          } else if (snapshot.trees !== null) {
+            snapshot = EMPTY_TREE_TOTALS
+            emit()
+          }
+        } catch {
+          if (!stopped && snapshot.trees !== null) {
+            snapshot = EMPTY_TREE_TOTALS
+            emit()
+          }
+        } finally {
+          inFlight = false
+          if (!stopped) {
+            if (dirty) schedule(Math.max(100, 500 - (Date.now() - lastFetchAt)))
+            else schedule(hasRunning() ? 1500 : 15000)
+          }
+        }
+      }
+      const onListChange = () => {
+        if (stopped) return
+        dirty = true
+        if (inFlight) return
+        const since = Date.now() - lastFetchAt
+        if (since < 500) {
+          schedule(500 - since)
+          return
+        }
+        if (timer !== undefined) clearTimeout(timer)
+        void poll()
+      }
+      const subscribe = (listener) => {
+        listeners.add(listener)
+        if (listeners.size === 1) {
+          stopped = false
+          try {
+            const dispose = sessions?.list?.subscribe?.(onListChange)
+            if (typeof dispose === 'function') listUnsubscribe = dispose
+          } catch { /* polling still works without list notifications */ }
+          void poll()
+        }
+        return () => {
+          listeners.delete(listener)
+          if (listeners.size > 0) return
+          stopped = true
+          if (timer !== undefined) {
+            clearTimeout(timer)
+            timer = undefined
+          }
+          try { listUnsubscribe?.() } catch { /* already disposed */ }
+          listUnsubscribe = undefined
+        }
+      }
+      return {
+        subscribe,
+        getSnapshot: () => snapshot,
+        dispose() {
+          stopped = true
+          if (timer !== undefined) {
+            clearTimeout(timer)
+            timer = undefined
+          }
+          try { listUnsubscribe?.() } catch { /* already disposed */ }
+          listUnsubscribe = undefined
+          listeners.clear()
+        },
+      }
+    }
 
     /**
      * Exact token count with the locale's digit grouping.
@@ -672,7 +811,12 @@ window.__ModuleLoader__.load({
       // projection keeps the entry usable if an older Host half is mounted.
       const billing = useProjection('usageBilling')
       const legacy = useProjection('tokenUsage')
-      const { view, fallback } = viewOf(billing, legacy)
+      const subtree = useSubtreeTotals()
+      const aggregated = subtree.trees !== null && typeof props.sessionId === 'string'
+        && Object.prototype.hasOwnProperty.call(subtree.trees, props.sessionId)
+        ? subtree.trees[props.sessionId]
+        : undefined
+      const { view, fallback } = viewOf(aggregated ?? billing, legacy)
       if (view === undefined) return null
       const { buckets } = costsFromView(view, 'cny')
       const billedInput = buckets.uncachedInputTokens + buckets.cacheReadTokens + buckets.cacheWriteTokens
@@ -754,7 +898,12 @@ window.__ModuleLoader__.load({
         : (_key, params) => (params?.cost ?? '')
       const state = useSessionList(props.list)
       const billing = state?.byId?.[props.sessionId]?.projectionValues?.usageBilling
-      const { view } = viewOf(billing, undefined)
+      const subtree = useSubtreeTotals()
+      const aggregated = subtree.trees !== null
+        && Object.prototype.hasOwnProperty.call(subtree.trees, props.sessionId)
+        ? subtree.trees[props.sessionId]
+        : undefined
+      const { view } = viewOf(aggregated ?? billing, undefined)
       if (view === undefined) return null
       const { cost, unknownModels } = costsFromView(view, 'cny')
       if (!(cost.total > 0)) return null
@@ -783,6 +932,15 @@ window.__ModuleLoader__.load({
         try { form = ctx.get('configForms')?.get('ui-chat') } catch { form = undefined }
         const modeStore = createModeStore(form)
         ctx.effect(() => () => { modeStore.dispose() }, 'usage-billing: performance mode')
+
+        const subtreeStore = createTreeTotalsStore(ctx.sessions)
+        ctx.effect(() => {
+          treeTotalsStore = subtreeStore
+          return () => {
+            if (treeTotalsStore === subtreeStore) treeTotalsStore = null
+            subtreeStore.dispose()
+          }
+        }, 'usage-billing: subtree totals')
 
         // A cold start can render the Sidebar before the Host finished warming
         // cached checkpoints, so re-pull the list a bounded number of times

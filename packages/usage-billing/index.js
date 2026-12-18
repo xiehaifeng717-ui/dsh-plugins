@@ -19,6 +19,10 @@
 /** Required service: the session projection registry. */
 export const inject = ['sessionProjections']
 
+/** Subtree totals route and the bound for one on-demand tree read. */
+const SUBTREE_TOTALS_PATH = '/usage-billing/subtree-totals'
+const SUBTREE_READ_TIMEOUT_MS = 20_000
+
 /** The four disjoint billing buckets. */
 const BUCKETS = ['uncachedInputTokens', 'cacheReadTokens', 'cacheWriteTokens', 'outputTokens']
 
@@ -164,6 +168,18 @@ function setOwnTotals(totals, model, periods) {
   Object.defineProperty(totals, model, {
     value: periods, enumerable: true, configurable: true, writable: true,
   })
+}
+
+/** Add one model → period totals table into another without mutating the source. */
+function addModelTotals(target, source) {
+  if (!isModelTotals(source)) return target
+  for (const [model, periods] of Object.entries(source)) {
+    const current = clonePeriods(ownTotals(target, model))
+    applyBuckets(current.peak, periods.peak, 1)
+    applyBuckets(current.offPeak, periods.offPeak, 1)
+    setOwnTotals(target, model, current)
+  }
+  return target
 }
 
 /**
@@ -368,6 +384,161 @@ async function warmBillingHistory(cache, projections, persistence, sessionData, 
 }
 
 /**
+ * Combine each Session's own usage along the subagent parent links.
+ *
+ * Only `origin: 'subagent'` edges join a tree. Ordinary forks and side chats
+ * remain independent Sessions, and each child's projection already skips its
+ * inherited prefix, so parent and child usage can be added without double
+ * counting. The result contains a subtree total for every Session id.
+ * @param {Map<string, object>} headers - Session id to immutable header.
+ * @param {Map<string, object>} ownBySession - Session id to own billing view.
+ * @returns {Map<string, object>} Session id to including-descendants totals.
+ */
+function aggregateUsageTrees(headers, ownBySession) {
+  const children = new Map()
+  for (const [id, header] of headers) {
+    if (header?.origin !== 'subagent' || typeof header.parentSession !== 'string') continue
+    if (!headers.has(header.parentSession)) continue
+    const list = children.get(header.parentSession) ?? []
+    list.push(id)
+    children.set(header.parentSession, list)
+  }
+
+  const totals = new Map()
+  const visiting = new Set()
+  const visit = (id) => {
+    const existing = totals.get(id)
+    if (existing !== undefined) return existing
+    if (visiting.has(id)) return {}
+    visiting.add(id)
+    const total = {}
+    addModelTotals(total, ownBySession.get(id))
+    for (const child of children.get(id) ?? []) addModelTotals(total, visit(child))
+    visiting.delete(id)
+    totals.set(id, total)
+    return total
+  }
+  for (const id of headers.keys()) visit(id)
+  return totals
+}
+
+/**
+ * Read one stored Session's own billing view, reusing a fresh checkpoint or a
+ * cold in-memory result. Live Sessions are read directly from their projection.
+ * @param {string} id - Session id.
+ * @param {Map<string, object>} stored - stored list snapshots by id.
+ * @param {Map<string, {version: string, totals: object}>} coldCache - plugin-instance read cache.
+ * @param {object} services - Host services used for the read.
+ * @param {AbortSignal} signal - deadline/cancellation for storage reads.
+ * @returns {Promise<object>} the Session's own model totals.
+ */
+async function readUsageTotals(id, stored, coldCache, services, signal) {
+  const { projections, sessionData, sessions } = services
+  const live = typeof sessions.get === 'function' ? sessions.get(id) : undefined
+  if (live !== undefined) {
+    const snapshot = projections.getProjections(live, ['usageBilling'])
+    if (snapshot?.error !== undefined) throw snapshot.error
+    return snapshot?.values?.usageBilling ?? {}
+  }
+  const snapshot = stored.get(id)
+  if (snapshot === undefined || snapshot.formatStatus === 'migration-required') return {}
+  const eventCount = snapshot.eventCount
+  const revision = typeof snapshot.revision === 'string' ? snapshot.revision : undefined
+  const version = revision ?? (typeof eventCount === 'number' ? `count:${eventCount}` : undefined)
+  const cachedCold = coldCache.get(id)
+  if (cachedCold !== undefined && version !== undefined && cachedCold.version === version) {
+    return cachedCold.totals
+  }
+  let cached
+  try {
+    cached = projections.getProjectionsFromCache?.(snapshot.header, ['usageBilling'])
+  } catch {
+    cached = undefined
+  }
+  const cachedSeq = cached?.meta?.usageBilling?.seq
+  const staleTotals = isModelTotals(cached?.values?.usageBilling) ? cached.values.usageBilling : undefined
+  if (cached?.values?.usageBilling !== undefined
+    && typeof eventCount === 'number' && typeof cachedSeq === 'number' && cachedSeq >= eventCount - 1) {
+    const totals = cached.values.usageBilling
+    if (version !== undefined) coldCache.set(id, { version, totals })
+    return totals
+  }
+  try {
+    const data = await sessionData.open(id, { mode: 'read', signal })
+    const projection = projections.getProjections(data, ['usageBilling'])
+    if (projection?.error !== undefined) throw projection.error
+    const totals = projection?.values?.usageBilling ?? {}
+    if (version !== undefined) coldCache.set(id, { version, totals })
+    return totals
+  } catch (error) {
+    // A stale checkpoint is still better than letting one unreadable log erase
+    // this Session's own visible cost as well as its parent's attribution.
+    if (staleTotals !== undefined && !signal.aborted) return staleTotals
+    throw error
+  }
+}
+
+/**
+ * Read all known Sessions and return subtree totals keyed by Session id.
+ * @param {object} services - Host persistence, data, store and projection services.
+ * @param {Map<string, {version: string, totals: object}>} coldCache - read cache.
+ * @param {AbortSignal} signal - read cancellation.
+ * @returns {Promise<Map<string, object> | null>} trees, or null when a service is unavailable.
+ */
+async function collectUsageSubtreeTotals(services, coldCache, signal) {
+  const { projections, persistence, sessionData, sessions } = services
+  if (persistence === undefined || sessionData === undefined || sessions === undefined
+    || typeof persistence.list !== 'function' || typeof sessionData.open !== 'function'
+    || typeof sessions.get !== 'function' || typeof projections.getProjections !== 'function') return null
+  const snapshots = await persistence.list({ signal })
+  const stored = new Map()
+  const headers = new Map()
+  for (const snapshot of snapshots) {
+    const header = snapshot?.header
+    if (typeof header?.id !== 'string') continue
+    stored.set(header.id, snapshot)
+    headers.set(header.id, header)
+  }
+  if (typeof sessions.list === 'function') {
+    for (const live of sessions.list()) {
+      const header = live?.header
+      if (typeof header?.id === 'string' && !headers.has(header.id)) headers.set(header.id, header)
+    }
+  }
+  const ids = [...headers.keys()]
+  const ownBySession = new Map()
+  const failed = new Set()
+  let next = 0
+  const worker = async () => {
+    while (next < ids.length) {
+      const id = ids[next]
+      next += 1
+      try {
+        ownBySession.set(id, await readUsageTotals(id, stored, coldCache, services, signal))
+      } catch (error) {
+        if (signal.aborted) throw error
+        // One unreadable old Session must not hide every other tree's cost.
+        failed.add(id)
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, Math.max(1, ids.length)) }, worker))
+  const totals = aggregateUsageTrees(headers, ownBySession)
+  // Do not publish an authoritative empty result for a failed Session: its
+  // client row must fall back to that Session's own projection instead.
+  for (const id of failed) totals.delete(id)
+  return totals
+}
+
+/** Answer one Host HTTP request with JSON. */
+function sendJson(res, status, payload) {
+  res.statusCode = status
+  res.setHeader('content-type', 'application/json; charset=utf-8')
+  res.setHeader('cache-control', 'no-store')
+  res.end(JSON.stringify(payload))
+}
+
+/**
  * Mount the projection. The registration is owned by this plugin's fiber, so
  * unloading the plugin removes the client view again.
  * @param {object} ctx - Host plugin context.
@@ -393,4 +564,45 @@ export async function apply(ctx) {
       return () => controller.abort()
     }, 'usage-billing: warm billing history')
   }
+
+  const coldUsageCache = new Map()
+  let usageTreeInFlight
+  const readUsageTree = () => {
+    if (usageTreeInFlight !== undefined) return usageTreeInFlight
+    const operation = collectUsageSubtreeTotals({
+      projections: ctx.sessionProjections,
+      persistence,
+      sessionData,
+      sessions,
+    }, coldUsageCache, AbortSignal.timeout(SUBTREE_READ_TIMEOUT_MS))
+    const shared = operation.finally(() => {
+      if (usageTreeInFlight === shared) usageTreeInFlight = undefined
+    })
+    usageTreeInFlight = shared
+    return shared
+  }
+  ctx.inject(['webServer'], (scope) => {
+    scope.effect(() => scope.webServer.register({
+      kind: 'exact',
+      path: SUBTREE_TOTALS_PATH,
+      handler: async (req, res) => {
+        if (req.method !== 'GET') {
+          res.statusCode = 405
+          res.setHeader('allow', 'GET')
+          res.end()
+          return
+        }
+        try {
+          const trees = await readUsageTree()
+          if (trees === null) {
+            sendJson(res, 200, { available: false, trees: {} })
+            return
+          }
+          sendJson(res, 200, { available: true, trees: Object.fromEntries(trees) })
+        } catch {
+          sendJson(res, 500, { error: 'tree-totals-failed' })
+        }
+      },
+    }), 'usage-billing: subtree totals route')
+  })
 }
