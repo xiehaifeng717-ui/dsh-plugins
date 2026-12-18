@@ -30,7 +30,8 @@
 
 同一份数据也能在 DSH 手机 App 里看，不用打开电脑：
 
-- **怎么装**：手机上 设置 → 扩展 →「可安装」下拉刷新，找到「峰谷计费」装上；装好后从**右侧栏的入口**打开（开发者模式那段列表只是展示，没有安装按钮）。
+- **前置手机端插件（先装这个）**：手机页依赖 **AI-HUB 移动端插件**，本包只自带「峰谷计费」扩展页，不包含配对和远程连接功能。电脑端安装 `dsh-mobile-plugin`（[GitHub](https://github.com/WNLUO/dsh-mobile-plugin) · [npm](https://www.npmjs.com/package/dsh-mobile-plugin)）：DSH → **设置 → 插件** → 搜索 `dsh-mobile-plugin` 安装，再到 **设置 → 移动端 → 打开配置页面** 生成配对二维码；手机端安装 **AI-HUB App**（[安卓](https://ai-hub.wnluo.com/android/) · [iOS](https://ai-hub.wnluo.com/ios) · [鸿蒙内测](https://app.wnluo.com/api/public/harmony/download-latest)），打开 AI-HUB → **添加设备** → 扫码配对。
+- **怎么装**：配对完成后，手机上 **设置 → 扩展 →「可安装」** 下拉刷新，找到本插件附带的「峰谷计费」装上；装好后从**右侧栏的入口**打开（开发者模式那段列表只是展示，没有安装按钮）。只使用桌面弹窗和侧栏花费的话，不需要安装移动端插件。
 - **看什么**：本会话及（多层）子代理的总费用、峰时 / 谷时拆分、缓存命中 / 未命中输入 / 缓存写入 / 输出四行的 token 与金额、参与计价的模型；右上角 `¥/$` 切换。子代理用量递归计入所属父会话，和桌面弹窗、侧栏徽标口径一致；普通 fork 与 side 对话仍独立计费。
 - **从对话进**：从某条对话打开时直接显示那条会话；直接打开则列出这台电脑上**产生过用量**的顶层会话（空对话不占一行，子代理费用并在父会话行里，不再单独列行），点一条看详情。
 - **每行是谁**：标题取宿主 `sessionTitle` 折叠出的会话标题（与 App 会话列表同一个），副行是「项目文件夹 · 开始时间」；还没生成标题的会话退回项目文件夹名。
@@ -67,7 +68,8 @@ Estimates RMB or USD cost in the composer's **Token usage** dialog from the mode
 
 The same numbers are available in the DSH mobile app:
 
-- **Install**: in the app, Settings → Extensions → pull down the installable list, install "Peak/off-peak billing", then open it from the right sidebar entry. The developer-mode list is display-only and has no install button.
+- **Prerequisite — mobile plugin first**: the phone page relies on the **AI-HUB mobile plugin**; this package only bundles the "Peak/off-peak billing" extension page and does not include pairing or remote connectivity. On the computer, install `dsh-mobile-plugin` ([GitHub](https://github.com/WNLUO/dsh-mobile-plugin) · [npm](https://www.npmjs.com/package/dsh-mobile-plugin)) via DSH → **Settings → Plugins**, then open **Settings → Mobile → Open configuration page** to generate the pairing QR code. On the phone, install the **AI-HUB app** ([Android](https://ai-hub.wnluo.com/android/) · [iOS](https://ai-hub.wnluo.com/ios) · [HarmonyOS beta](https://app.wnluo.com/api/public/harmony/download-latest)), then open AI-HUB → **Add device** → scan the QR code.
+- **Install**: after pairing, pull down the installable list in the app under **Settings → Extensions**, install "Peak/off-peak billing" bundled with this plugin, then open it from the right sidebar entry. The developer-mode list is display-only and has no install button. If you only use the desktop dialog and sidebar badges, you do not need the mobile plugin.
 - **What it shows**: this conversation's total including subagents at any depth, the peak/off-peak split, the four token rows with their cost, the models that were priced, and a `¥/$` switch. Subagent usage is folded into its parent tree, matching the desktop dialog and sidebar badges; ordinary forks and side chats remain independent.
 - **Entry context**: opened from a conversation it shows that session; opened on its own it lists top-level sessions that actually hold usage, so empty chats never fill the list with `¥0.000` rows and subagent cost appears inside its parent row rather than as a duplicate row. Pick one to see the details.
 - **Naming**: each row is titled with the host `sessionTitle` fold (the same title the app's session list shows), with the project folder and start time underneath; a session without a title yet falls back to its project folder name.

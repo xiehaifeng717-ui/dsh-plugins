@@ -29,6 +29,28 @@
 
 DSH 会调用 `plugin_manager` 的 `install_bundle`，目标填这个**目录的绝对路径**。安装后确认插件已启用；如果提示需要重启，按 DSH 的提示处理。
 
+## 手机扩展页（可选，需先装 AI-HUB 移动端插件）
+
+本包 `extensions/billing2/` 里的「峰谷计费」是给 **AI-HUB 手机 App** 用的扩展页，本身不能独立连接电脑。要用手机查看费用，请先安装并配对配套的移动端插件：
+
+- **电脑端插件**：`dsh-mobile-plugin`（AI-HUB 移动端插件）
+  - GitHub：[https://github.com/WNLUO/dsh-mobile-plugin](https://github.com/WNLUO/dsh-mobile-plugin)
+  - npm：[https://www.npmjs.com/package/dsh-mobile-plugin](https://www.npmjs.com/package/dsh-mobile-plugin)
+- **手机端 App**：AI-HUB
+  - 安卓：[https://ai-hub.wnluo.com/android/](https://ai-hub.wnluo.com/android/)
+  - iOS：[https://ai-hub.wnluo.com/ios](https://ai-hub.wnluo.com/ios)
+  - 鸿蒙内测：[https://app.wnluo.com/api/public/harmony/download-latest](https://app.wnluo.com/api/public/harmony/download-latest)
+
+步骤：
+
+1. 在电脑的 DSH 里打开 **设置 → 插件**，搜索并安装 `dsh-mobile-plugin`，确认已启用。
+2. 打开 **设置 → 移动端 → 打开配置页面**，生成配对二维码。
+3. 在手机安装 AI-HUB App，打开后点 **添加设备**，扫描电脑上的二维码完成配对。
+4. 回到本插件的安装：确认 `usage-billing` 已在电脑的 DSH 里启用。
+5. 手机上打开 AI-HUB → **设置 → 扩展 →「可安装」** 下拉刷新，安装 **峰谷计费**，然后从右侧栏入口打开。
+
+只使用桌面端的 Token 用量弹窗和侧栏花费徽标时，不需要安装移动端插件。
+
 ## 使用
 
 - 位置：对话输入框下方、上下文占用百分比左侧的 token 胶囊（例如 `5.5M tok · 缓存命中 99%`）。
