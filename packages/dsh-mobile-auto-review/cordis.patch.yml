@@ -1,0 +1,4 @@
+- insert:
+    - id: dsh-mobile-auto-review
+      name: '@xiehaifeng717-ui/dsh-mobile-auto-review'
+      config: {}

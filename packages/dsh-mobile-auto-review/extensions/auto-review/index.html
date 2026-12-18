@@ -1,0 +1,536 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>自动审查开关</title>
+<style>
+  :root {
+    --bg: var(--dsh-theme-background, #ffffff);
+    --surface: var(--dsh-theme-surface, #f5f6f8);
+    --border: var(--dsh-theme-border, #dfe2e8);
+    --text: var(--dsh-theme-text, #17191f);
+    --text-2: var(--dsh-theme-text-secondary, #515a69);
+    --muted: var(--dsh-theme-text-muted, #7b8493);
+    --primary: var(--dsh-theme-primary, #2f6fed);
+    --danger: var(--dsh-theme-danger, #d7373f);
+    --soft-primary: color-mix(in srgb, var(--primary) 13%, transparent);
+    --soft-primary-border: color-mix(in srgb, var(--primary) 38%, var(--border));
+    --soft-danger-border: color-mix(in srgb, var(--danger) 42%, var(--border));
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { min-height: 100%; margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+    padding: 14px 16px max(22px, env(safe-area-inset-bottom));
+    -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+  }
+  button { font: inherit; }
+  button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+  .page { display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 560px; margin: 0 auto; }
+  .hero { display: flex; align-items: center; gap: 14px; padding: 4px 2px 0; }
+  .hero-mark {
+    flex: none; display: grid; place-items: center; width: 56px; height: 56px;
+    border-radius: 18px; color: var(--primary); background: var(--soft-primary);
+  }
+  .hero-mark svg { width: 36px; height: 36px; }
+  .kicker { margin: 0 0 2px; color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: 0.08em; }
+  h1 { margin: 0; font-size: 26px; line-height: 1.15; letter-spacing: -0.02em; }
+  .subtitle { margin: 5px 0 0; color: var(--muted); font-size: 13px; }
+  .notice {
+    border: 1px solid var(--border); border-radius: 12px; padding: 11px 13px;
+    background: var(--surface); color: var(--text-2); font-size: 13px; line-height: 1.55;
+  }
+  .notice.success { border-color: var(--soft-primary-border); color: var(--text); }
+  .notice.warning { border-color: var(--soft-primary-border); color: var(--text-2); }
+  .notice.error { border-color: var(--soft-danger-border); color: var(--danger); }
+  .panel {
+    border: 1px solid var(--border); border-radius: 18px; padding: 16px;
+    background: var(--surface);
+  }
+  .loading-panel { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; }
+  .spinner {
+    width: 18px; height: 18px; flex: none; border: 2px solid var(--border);
+    border-top-color: var(--primary); border-radius: 50%; animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .session-head { display: flex; align-items: flex-start; gap: 10px; }
+  .session-main { flex: 1; min-width: 0; }
+  .session-title { margin: 0; font-size: 17px; line-height: 1.35; font-weight: 650; overflow-wrap: anywhere; }
+  .session-meta { margin-top: 4px; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .badge {
+    flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px;
+    border: 1px solid var(--border); border-radius: 999px; color: var(--text-2);
+    font-size: 12px; font-weight: 600; white-space: nowrap;
+  }
+  .badge.on { color: var(--primary); background: var(--soft-primary); border-color: var(--soft-primary-border); }
+  .badge-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .current-box {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+    margin: 14px 0 16px; padding: 11px 12px; border-radius: 12px;
+    border: 1px solid var(--border); background: var(--bg);
+  }
+  .current-label { color: var(--muted); font-size: 12px; }
+  .current-value { font-size: 14px; font-weight: 600; text-align: right; }
+  .current-value.auto { color: var(--primary); }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    min-height: 50px; width: 100%; padding: 10px 16px; border-radius: 14px;
+    border: 1px solid transparent; cursor: pointer; font-size: 16px; font-weight: 650;
+    transition: opacity 0.15s ease, transform 0.15s ease;
+  }
+  .btn:active:not(:disabled) { transform: scale(0.985); opacity: 0.8; }
+  .btn:disabled { cursor: default; opacity: 0.5; }
+  .btn.primary { background: var(--primary); color: #fff; }
+  .btn.secondary { background: transparent; color: var(--text); border-color: var(--border); }
+  .fineprint { margin: 12px 0 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+  .section-head { padding: 2px 2px 0; }
+  .section-title { margin: 0; font-size: 15px; font-weight: 650; }
+  .section-note { margin: 5px 0 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
+  .sessions { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+  .session-row {
+    display: flex; align-items: center; gap: 12px; padding: 12px 12px 12px 14px;
+    border: 1px solid var(--border); border-radius: 16px; background: var(--surface);
+  }
+  .session-row.is-auto { border-color: var(--soft-primary-border); }
+  .row-main { flex: 1; min-width: 0; }
+  .row-title { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row-meta { margin-top: 3px; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row-meta .on { color: var(--primary); font-weight: 600; }
+  .row-button {
+    flex: none; min-width: 78px; min-height: 40px; padding: 7px 12px; border-radius: 11px;
+    border: 1px solid var(--border); background: transparent; color: var(--text);
+    cursor: pointer; font-size: 14px; font-weight: 600;
+  }
+  .row-button.primary { border-color: transparent; background: var(--primary); color: #fff; }
+  .row-button:disabled { opacity: 0.5; cursor: default; }
+  .empty-panel { text-align: center; padding: 24px 16px; }
+  .empty-title { margin: 0 0 6px; font-size: 15px; font-weight: 650; }
+  .empty-detail { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
+  .page-foot { display: flex; justify-content: center; padding-top: 2px; }
+  .link-button {
+    border: 0; background: transparent; color: var(--primary); cursor: pointer;
+    padding: 8px 12px; border-radius: 10px; font-size: 13px;
+  }
+  .link-button:disabled { opacity: 0.45; cursor: default; }
+  .legal { margin: 0 4px; color: var(--muted); font-size: 11px; line-height: 1.65; text-align: center; }
+  @media (prefers-reduced-motion: reduce) {
+    .spinner { animation: none; }
+    .btn { transition: none; }
+  }
+</style>
+</head>
+<body>
+<main class="page">
+  <header class="hero">
+    <div class="hero-mark" aria-hidden="true">
+      <svg viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <path d="M18 4.8 28.3 8.5v8.2c0 6.3-4.2 11.7-10.3 14.5C11.9 28.4 7.7 23 7.7 16.7V8.5L18 4.8Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+        <path d="m13.2 17.6 3.1 3.2 6.6-6.9" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </div>
+    <div>
+      <p class="kicker">DSH · 权限开关</p>
+      <h1>自动审查</h1>
+      <p class="subtitle">每次工具调用，先由模型替你复核一遍。</p>
+    </div>
+  </header>
+
+  <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+
+  <section id="loading" class="panel loading-panel" aria-busy="true">
+    <span class="spinner" aria-hidden="true"></span>
+    <span>正在读取电脑上的状态…</span>
+  </section>
+
+  <section id="focus" hidden></section>
+  <section id="list" hidden></section>
+  <section id="blank" class="panel empty-panel" hidden></section>
+
+  <footer class="page-foot">
+    <button id="refresh" class="link-button" type="button">重新检查状态</button>
+  </footer>
+  <p class="legal">自动审查由电脑上的 DSH 执行。它只作用于你选择的那条对话，不会成为新对话的默认权限；电脑关机时不可用。</p>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var injected = window.__DSH_EXTENSION__ || {};
+  var env = injected.env || {};
+  var conversationId = typeof env.conversationId === 'string' && env.conversationId.trim()
+    ? env.conversationId.trim()
+    : null;
+
+  var els = {
+    notice: document.getElementById('notice'),
+    loading: document.getElementById('loading'),
+    focus: document.getElementById('focus'),
+    list: document.getElementById('list'),
+    blank: document.getElementById('blank'),
+    refresh: document.getElementById('refresh')
+  };
+
+  var state = {
+    autoReviewAvailable: false,
+    options: [],
+    defaultPreset: null,
+    sessions: [],
+    focused: null,
+    total: 0,
+    truncated: false,
+    requestedId: conversationId
+  };
+  var sequence = 0;
+  var loading = false;
+  var toggling = false;
+
+  function makeError(code, message) {
+    var error = new Error(message || code || '未知错误');
+    error.code = code || 'unknown-error';
+    return error;
+  }
+
+  function el(tag, className, content) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (content !== undefined && content !== null) node.textContent = String(content);
+    return node;
+  }
+
+  function setNotice(kind, message) {
+    if (!message) {
+      els.notice.hidden = true;
+      els.notice.textContent = '';
+      els.notice.className = 'notice';
+      return;
+    }
+    els.notice.className = 'notice ' + kind;
+    els.notice.textContent = message;
+    els.notice.hidden = false;
+  }
+
+  function labelFor(value) {
+    if (value === 'auto') return '自动审查';
+    if (value === 'custom') return '自定义权限';
+    if (value === 'unknown' || !value) return '未知';
+    for (var i = 0; i < state.options.length; i++) {
+      var option = state.options[i];
+      if (option && option.value === value && option.name) return option.name;
+    }
+    return value;
+  }
+
+  function friendlyMessage(error) {
+    var code = error && error.code ? error.code : '';
+    var message = error && error.message ? error.message : String(error || '操作失败');
+    if (code === 'extension-action-unknown') {
+      return '电脑上还没有加载这个开关需要的插件。请在电脑的 DSH 插件页确认「手机自动审查开关」已启用，等几秒后再试。';
+    }
+    if (code === 'timeout') {
+      return '电脑没有及时回应。请确认手机还连着电脑，然后再试一次。';
+    }
+    if (code === 'bridge-unavailable') {
+      return '这个页面需要在 AI-HUB App 的扩展页里打开，才能连到电脑。';
+    }
+    if (code === 'auto-review-unavailable') {
+      return '电脑上的内置「自动审查」插件当前没有加载，暂时开不了。请先在电脑上的 DSH 插件页确认它已启用，再点「重新检查状态」。';
+    }
+    if (code === 'no-device') {
+      return '手机现在没有连到电脑。请先在 AI-HUB 里连接电脑，再回来试一次。';
+    }
+    return message;
+  }
+
+  function shortCwd(cwd) {
+    if (typeof cwd !== 'string' || !cwd) return '';
+    var parts = cwd.split(/[\\/]+/).filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : cwd;
+  }
+
+  function unwrapReply(detail) {
+    if (!detail || detail.ok !== true) {
+      var failed = detail && detail.payload ? detail.payload : {};
+      throw makeError(failed.code || 'action-failed', failed.message || '手机没能把这个动作交给电脑。');
+    }
+    var payload = detail.payload;
+    if (payload && typeof payload === 'object'
+      && Object.prototype.hasOwnProperty.call(payload, 'result')) {
+      payload = payload.result;
+    }
+    if (!payload || typeof payload !== 'object') {
+      throw makeError('bad-reply', '电脑的回复格式不对。');
+    }
+    return payload;
+  }
+
+  /**
+   * Ask the App to forward one host action, then wait for the reply carrying
+   * our id on the dsh-extension-reply event.
+   */
+  function callHost(action, params) {
+    return new Promise(function (resolve, reject) {
+      var bridge = window.ReactNativeWebView;
+      if (!bridge || typeof bridge.postMessage !== 'function') {
+        reject(makeError('bridge-unavailable', '请从 AI-HUB App 的扩展页打开这个页面。'));
+        return;
+      }
+      var id = 'auto-review-switch-' + (++sequence) + '-' + Date.now();
+      var timer = setTimeout(function () {
+        window.removeEventListener('dsh-extension-reply', onReply);
+        reject(makeError('timeout', '电脑没有及时回应。'));
+      }, 15000);
+
+      function onReply(event) {
+        var detail = event && event.detail ? event.detail : {};
+        if (detail.id !== id) return;
+        clearTimeout(timer);
+        window.removeEventListener('dsh-extension-reply', onReply);
+        try {
+          resolve(unwrapReply(detail));
+        } catch (error) {
+          reject(error);
+        }
+      }
+
+      window.addEventListener('dsh-extension-reply', onReply);
+      try {
+        bridge.postMessage(JSON.stringify({ kind: 'action', id: id, action: action, params: params || {} }));
+      } catch (error) {
+        clearTimeout(timer);
+        window.removeEventListener('dsh-extension-reply', onReply);
+        reject(makeError('bridge-unavailable', '手机没有发出这个动作。'));
+      }
+    });
+  }
+
+  function updateCard(enabled) {
+    if (!conversationId) return;
+    try {
+      var bridge = window.ReactNativeWebView;
+      if (bridge && typeof bridge.postMessage === 'function') {
+        bridge.postMessage(JSON.stringify({
+          kind: 'card',
+          title: enabled ? '自动审查已开启' : '自动审查已关闭',
+          detail: '点这里可随时切换当前对话的权限'
+        }));
+      }
+    } catch (_) { /* Card updates are optional. */ }
+  }
+
+  function setActionsDisabled(disabled) {
+    var buttons = document.querySelectorAll('button.action-button');
+    for (var i = 0; i < buttons.length; i++) {
+      buttons[i].disabled = disabled
+        || (!state.autoReviewAvailable && buttons[i].getAttribute('data-needs-auto') === 'true');
+    }
+  }
+
+  function hideViews() {
+    els.focus.hidden = true;
+    els.list.hidden = true;
+    els.blank.hidden = true;
+  }
+
+  function showBlank(title, detail) {
+    hideViews();
+    els.blank.replaceChildren(el('h2', 'empty-title', title), el('p', 'empty-detail', detail));
+    els.blank.hidden = false;
+  }
+
+  function renderFocus(session) {
+    hideViews();
+    els.focus.replaceChildren();
+
+    var card = el('div', 'panel');
+    var head = el('div', 'session-head');
+    var main = el('div', 'session-main');
+    main.appendChild(el('h2', 'session-title', session.title || '未命名对话'));
+    var where = shortCwd(session.cwd);
+    main.appendChild(el('div', 'session-meta', where ? '来自对话 · ' + where : '来自当前对话'));
+    head.appendChild(main);
+
+    var badge = el('span', 'badge ' + (session.isAuto ? 'on' : ''));
+    badge.appendChild(el('span', 'badge-dot'));
+    badge.appendChild(document.createTextNode(session.isAuto ? '已开启' : '未开启'));
+    head.appendChild(badge);
+    card.appendChild(head);
+
+    var current = el('div', 'current-box');
+    current.appendChild(el('span', 'current-label', '当前权限'));
+    current.appendChild(el('strong', 'current-value' + (session.isAuto ? ' auto' : ''), labelFor(session.current)));
+    card.appendChild(current);
+
+    var button = el('button', 'btn action-button ' + (session.isAuto ? 'secondary' : 'primary'));
+    button.type = 'button';
+    button.textContent = session.isAuto ? '关闭自动审查' : '开启自动审查';
+    if (!session.isAuto) button.setAttribute('data-needs-auto', 'true');
+    button.disabled = toggling || (!state.autoReviewAvailable && !session.isAuto);
+    button.addEventListener('click', function () {
+      toggleSession(session.id, !session.isAuto);
+    });
+    card.appendChild(button);
+
+    var fineprint = session.isAuto
+      ? '已开启。接下来每次工具调用都会先交给模型复核；被拒绝的调用会转成审批卡。关闭后恢复为开启前的权限。'
+      : '开启后，每次工具调用都会先交给当前模型复核：低风险直接放行，被拒绝的会转成审批卡。可能误判，也会额外消耗 token。';
+    card.appendChild(el('p', 'fineprint', fineprint));
+
+    els.focus.appendChild(card);
+    els.focus.hidden = false;
+  }
+
+  function renderList(heading, note) {
+    hideViews();
+    els.list.replaceChildren();
+
+    var head = el('div', 'section-head');
+    head.appendChild(el('h2', 'section-title', heading));
+    var fullNote = note + (state.truncated
+      ? ' 只显示最近 ' + state.sessions.length + ' 条，共 ' + state.total + ' 条。'
+      : '');
+    head.appendChild(el('p', 'section-note', fullNote));
+    els.list.appendChild(head);
+
+    var list = el('div', 'sessions');
+    for (var i = 0; i < state.sessions.length; i++) {
+      (function (session) {
+        var row = el('div', 'session-row' + (session.isAuto ? ' is-auto' : ''));
+        var main = el('div', 'row-main');
+        main.appendChild(el('div', 'row-title', session.title || '未命名对话'));
+        var meta = el('div', 'row-meta');
+        var where = shortCwd(session.cwd);
+        if (where) meta.appendChild(document.createTextNode(where + ' · '));
+        meta.appendChild(el('span', session.isAuto ? 'on' : '', session.isAuto ? '自动审查已开启' : '当前：' + labelFor(session.current)));
+        main.appendChild(meta);
+        row.appendChild(main);
+
+        var button = el('button', 'row-button action-button ' + (session.isAuto ? '' : 'primary'));
+        button.type = 'button';
+        button.textContent = session.isAuto ? '关闭' : '开启';
+        if (!session.isAuto) button.setAttribute('data-needs-auto', 'true');
+        button.disabled = toggling || (!state.autoReviewAvailable && !session.isAuto);
+        button.addEventListener('click', function () {
+          toggleSession(session.id, !session.isAuto);
+        });
+        row.appendChild(button);
+        list.appendChild(row);
+      })(state.sessions[i]);
+    }
+    els.list.appendChild(list);
+    els.list.hidden = false;
+  }
+
+  function render() {
+    els.loading.hidden = true;
+    els.refresh.disabled = false;
+
+    if (!state.autoReviewAvailable) {
+      setNotice('warning', '电脑上还没有加载内置「自动审查」插件，开关暂时不可用。请先在电脑的 DSH 插件页确认它已启用。');
+    }
+
+    if (state.requestedId) {
+      if (state.focused) {
+        renderFocus(state.focused);
+        return;
+      }
+      setNotice('warning', '没有读到这条对话的实时状态。它可能刚刚关闭，或者在电脑上还没有打开。请先在手机上打开它，再点「重新检查状态」；也可以从下面选择当前已打开的对话。');
+    }
+
+    if (state.sessions.length > 0) {
+      renderList(
+        state.requestedId ? '当前已打开的对话' : '选择要操作的对话',
+        '自动审查按对话单独生效。点一下按钮就能切换，只显示电脑上当前载入的对话。'
+      );
+      return;
+    }
+
+    showBlank('还没有可操作的对话', '先在手机上打开你要用的那条对话，让它载入到电脑上的 DSH，再点下面的「重新检查状态」。');
+  }
+
+  async function load(options) {
+    options = options || {};
+    if (loading || toggling) return;
+    loading = true;
+    els.refresh.disabled = true;
+    if (!options.quiet) {
+      els.loading.hidden = false;
+      els.loading.setAttribute('aria-busy', 'true');
+      hideViews();
+      setNotice('', '');
+    }
+
+    try {
+      var params = conversationId ? { sessionId: conversationId } : {};
+      var response = await callHost('listSessions', params);
+      if (!response || response.ok !== true) {
+        throw makeError(response && response.code, response && response.message);
+      }
+      state.autoReviewAvailable = response.autoReviewAvailable === true;
+      state.options = Array.isArray(response.options) ? response.options : [];
+      state.defaultPreset = typeof response.defaultPreset === 'string' ? response.defaultPreset : null;
+      state.sessions = Array.isArray(response.sessions) ? response.sessions : [];
+      state.focused = response.focused || null;
+      state.total = typeof response.total === 'number' ? response.total : state.sessions.length;
+      state.truncated = response.truncated === true;
+      state.requestedId = conversationId;
+      render();
+    } catch (error) {
+      hideViews();
+      els.loading.hidden = true;
+      setNotice('error', friendlyMessage(error));
+      showBlank('读取状态失败', '没拿到电脑上这条对话的权限状态。确认手机连着电脑后，点下面的「重新检查状态」。');
+    } finally {
+      loading = false;
+      els.loading.hidden = true;
+      els.loading.removeAttribute('aria-busy');
+      els.refresh.disabled = false;
+    }
+  }
+
+  async function toggleSession(sessionId, enable) {
+    if (toggling || loading) return;
+    toggling = true;
+    setActionsDisabled(true);
+    try {
+      var response = await callHost('setAutoReview', { sessionId: sessionId, enabled: enable });
+      if (!response || response.ok !== true) {
+        throw makeError(response && response.code, response && response.message);
+      }
+      var currentName = labelFor(response.session ? response.session.current : (enable ? 'auto' : ''));
+      setNotice('success', enable
+        ? '已开启自动审查。下一条工具调用开始会先由模型复核。'
+        : '已关闭自动审查。当前权限：' + currentName + '。');
+      updateCard(enable);
+      toggling = false;
+      await load({ quiet: true });
+    } catch (error) {
+      setNotice('error', friendlyMessage(error));
+    } finally {
+      toggling = false;
+      setActionsDisabled(false);
+    }
+  }
+
+  els.refresh.addEventListener('click', function () { load({ quiet: false }); });
+
+  if (!env.hasDevice) {
+    els.loading.hidden = true;
+    setNotice('warning', '手机还没有连上电脑。请先在 AI-HUB 里选择并连接这台电脑，然后回到这里点「重新检查状态」。');
+    showBlank('需要连接电脑', '自动审查运行在电脑上的 DSH 里，手机只是开关。');
+  } else if (!window.ReactNativeWebView || typeof window.ReactNativeWebView.postMessage !== 'function') {
+    els.loading.hidden = true;
+    setNotice('warning', '这个页面目前不在 AI-HUB 的扩展页里，所以连不到电脑。请从手机 App 的扩展开启它。');
+    showBlank('请从手机打开', '在 AI-HUB 的「设置 → 扩展」里找到并打开「自动审查开关」。');
+  } else {
+    load({ quiet: false });
+  }
+})();
+</script>
+</body>
+</html>

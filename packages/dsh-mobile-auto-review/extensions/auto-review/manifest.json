@@ -1,0 +1,12 @@
+{
+  "name": "自动审查开关",
+  "version": "0.1.2",
+  "apiVersion": "1",
+  "description": "一键开启或关闭当前对话的自动审查权限。",
+  "purpose": "在手机上切换 DSH 对话的内置自动审查权限，只影响当前对话。",
+  "entry": {
+    "name": "自动审查",
+    "slot": "last",
+    "icon": true
+  }
+}

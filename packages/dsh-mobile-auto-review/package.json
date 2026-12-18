@@ -1,0 +1,49 @@
+{
+  "name": "@xiehaifeng717-ui/dsh-mobile-auto-review",
+  "version": "0.1.2",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "./index.js",
+  "description": "A phone extension for AI-HUB with a one-tap switch for the current DSH conversation's built-in Auto review permission.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/xiehaifeng717-ui/dsh-plugins.git",
+    "directory": "packages/dsh-mobile-auto-review"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "lib/**/*.js",
+    "cordis.patch.yml",
+    "extensions/**",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "INSTALL.md"
+  ],
+  "scripts": {
+    "test": "node test/auto-review-switch.test.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "dshMobileExtensions": "extensions",
+  "dshMobileHostActions": [
+    {
+      "action": "listSessions",
+      "description": "List live DSH conversations and their current permission preset."
+    },
+    {
+      "action": "setAutoReview",
+      "description": "Turn the built-in Auto review permission on or off for one live conversation."
+    }
+  ]
+}

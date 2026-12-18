@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Phone Auto review switch",
+    "description": "Adds a one-tap Auto review switch to the AI-HUB extension page. Open it on your phone and tap once to put the currently open DSH conversation into the built-in Auto review permission, or tap again to leave it. Auto review still runs on your computer: every tool call gets an extra review request to the current model, which can misjudge actions and uses extra tokens. It applies to one conversation only, does not change the default for new conversations, and is unavailable while the computer is off. Requires the built-in Auto review plugin and dsh-mobile-plugin on the computer."
+  }
+}
