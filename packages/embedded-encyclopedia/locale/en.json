@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Embedded Encyclopedia",
-    "description": "A full-page, glass-styled embedded systems science encyclopedia in the DSH main panel (0.2.0). All 38 library entries are published with citations, sources, verification notes, and limits; the industry map includes 16 representative company profiles with sources; the tech radar has 7 evidence-based briefs with uncertainty notes. The learning-path view remains planned. No background network or model calls; external source links open only when clicked."
+    "description": "A full-page, glass-styled embedded systems science encyclopedia in the DSH main panel (0.3.0). All 38 library entries are published with citations and verification notes; the industry map has 16 company profiles and the tech radar 7 evidence briefs. Four embedded-development entries (GPIO/interrupts/timers/DMA, ADC/low power, FreeRTOS scheduling, and watchdog) now link from their title to C-language example pages with 8 examples in total. The learning-path view remains planned. No background network or model calls; external source links open only when clicked."
   }
 }

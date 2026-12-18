@@ -13,7 +13,7 @@
 | [dsh-calendar](packages/dsh-calendar) | 1.6.10 | 日历 + 滚动 365 天 Token 活动热力图（含账户级 Platform 用量） | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/dsh-calendar` |
 | [disk-cleaner](packages/disk-cleaner) | 0.1.3 | 右侧栏磁盘清理：只读扫描大文件，授权 + 二次确认后移动或永久删除；透明面板、无 agent 工具 | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/disk-cleaner` |
 | [whale-pet](packages/whale-pet) | 0.7.0 | Windows 桌面大肥鱼（鲸鱼娘）桌宠：三视图拖动转身、拖拽惯性/落地 Q 弹/摇晃头晕、三档缩放、本地台词、自动散步、安静时段、番茄钟/喝水/整点提醒、眨眼/歪头/打盹/坐下/摸头/边缘探头、生日与节日彩蛋、DSH 状态气泡与任务提醒、本机任务提示音、点击提醒回到会话、全屏自动隐藏 | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/whale-pet` |
-| [embedded-encyclopedia](packages/embedded-encyclopedia) | 0.2.0 | DSH 主面板内的全屏玻璃风格「嵌入式百科」：知识库 38 条科普词条全部发布（附可跳转引用、来源列表与核验记录）；产业图谱含 16 家代表公司业务档案；技术雷达含 7 个议题的证据与不确定性简报；学习路径视图仍为规划中 | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/embedded-encyclopedia` |
+| [embedded-encyclopedia](packages/embedded-encyclopedia) | 0.3.0 | DSH 主面板内的全屏玻璃风格「嵌入式百科」：38 条科普词条（附引用、来源与核验记录）、16 家代表公司档案、7 个技术雷达证据简报；GPIO/中断/定时器/DMA、ADC/低功耗、FreeRTOS 调度与看门狗 4 个词条标题右侧可跳转到全 C 语言示例代码页（8 个示例，带语法着色与关键点）；学习路径视图仍为规划中 | `github:xiehaifeng717-ui/dsh-plugins#path:/packages/embedded-encyclopedia` |
 
 ## 安装
 

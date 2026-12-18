@@ -13012,6 +13012,283 @@ window.__ModuleLoader__.load({
 })
     // __EXTRA_RESEARCH_END__
 
+    // __CODE_EXAMPLES_BEGIN__
+    const CODE_EXAMPLES = {
+  "gpio-interrupt-timer": {
+    "title": {
+      "zh": "GPIO、中断、定时器与 DMA：C 语言示例",
+      "en": "GPIO, interrupts, timers, and DMA: C examples"
+    },
+    "intro": {
+      "zh": "以下示例使用 STM32F4 系列与 STM32 HAL 库，假设 LED 接 PA5（高电平点亮）、按键接 PB0 到 GND（内部上拉）。换一块板子时，替换引脚宏与时钟配置即可。重点是看清每个机制里 CPU 在做什么、硬件在做什么。",
+      "en": "These examples use an STM32F4 with the STM32 HAL library. They assume an LED on PA5 (active high) and a button from PB0 to ground with an internal pull-up. For another board, change the pin macros and clock setup. The point is to see what the CPU does and what the hardware does in each mechanism."
+    },
+    "caution": {
+      "zh": "示例用于理解机制，不是可直接量产的完整工程。实际产品还要处理时钟初始化、按键去抖、超时、错误恢复与功耗。不同 STM32 系列的 HAL 细节可能略有差异，请以所用芯片的 HAL 与参考手册为准。",
+      "en": "These examples explain mechanisms; they are not a production-ready project. Real products still need clock setup, debouncing, timeouts, error recovery, and power considerations. HAL details vary across STM32 families; check the HAL and reference manual for your part."
+    },
+    "examples": [
+      {
+        "id": "gpio-poll",
+        "label": {
+          "zh": "GPIO 轮询",
+          "en": "GPIO polling"
+        },
+        "title": {
+          "zh": "GPIO 输出与输入：按键控制 LED",
+          "en": "GPIO output and input: button controls an LED"
+        },
+        "summary": {
+          "zh": "先把 PA5 配成推挽输出、PB0 配成上拉输入，再在主循环里不断读取按键并写 LED。结构最简单，代价是 CPU 一直在检查。",
+          "en": "Configure PA5 as a push-pull output and PB0 as a pull-up input, then keep reading the button and writing the LED in the main loop. It is the simplest structure; the cost is that the CPU keeps checking."
+        },
+        "code": "#include \"stm32f4xx_hal.h\"\n\n// 接线假设：LED 接 PA5（高电平点亮），按键接 PB0 到 GND（内部上拉）\n#define LED_PORT     GPIOA\n#define LED_PIN      GPIO_PIN_5\n#define BUTTON_PORT  GPIOB\n#define BUTTON_PIN   GPIO_PIN_0\n\nstatic void gpio_init(void)\n{\n    GPIO_InitTypeDef init = {0};\n\n    __HAL_RCC_GPIOA_CLK_ENABLE();\n    __HAL_RCC_GPIOB_CLK_ENABLE();\n\n    // LED：推挽输出，初始点亮\n    HAL_GPIO_WritePin(LED_PORT, LED_PIN, GPIO_PIN_SET);\n    init.Pin = LED_PIN;\n    init.Mode = GPIO_MODE_OUTPUT_PP;\n    init.Pull = GPIO_NOPULL;\n    init.Speed = GPIO_SPEED_FREQ_LOW;\n    HAL_GPIO_Init(LED_PORT, &init);\n\n    // 按键：输入 + 内部上拉，按下读到低电平\n    init.Pin = BUTTON_PIN;\n    init.Mode = GPIO_MODE_INPUT;\n    init.Pull = GPIO_PULLUP;\n    HAL_GPIO_Init(BUTTON_PORT, &init);\n}\n\nint main(void)\n{\n    HAL_Init();\n    SystemClock_Config();   // 由 CubeMX 或板级代码提供\n    gpio_init();\n\n    for (;;) {\n        int pressed = (HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN) == GPIO_PIN_RESET);\n        HAL_GPIO_WritePin(LED_PORT, LED_PIN, pressed ? GPIO_PIN_SET : GPIO_PIN_RESET);\n    }\n}",
+        "notes": [
+          {
+            "zh": "推挽输出（GPIO_MODE_OUTPUT_PP）既能主动输出高电平，也能主动输出低电平；开漏输出则需要外部上拉。",
+            "en": "Push-pull output (GPIO_MODE_OUTPUT_PP) actively drives both high and low; open-drain needs an external pull-up."
+          },
+          {
+            "zh": "上拉输入在按键未按下时读到高电平；按键接地后读到低电平。所以示例里用 GPIO_PIN_RESET 判断“按下”。",
+            "en": "A pull-up input reads high while the button is open; pressing it to ground reads low, which is why the example tests for GPIO_PIN_RESET."
+          }
+        ]
+      },
+      {
+        "id": "exti-button",
+        "label": {
+          "zh": "EXTI 中断",
+          "en": "EXTI interrupt"
+        },
+        "title": {
+          "zh": "外部中断：按键只在按下时触发一次",
+          "en": "External interrupt: the button triggers on a falling edge"
+        },
+        "summary": {
+          "zh": "把 PB0 配成下降沿触发 EXTI0。中断服务函数只清标志，真正的 LED 翻转留给主循环，这样中断很短。",
+          "en": "Configure PB0 as a falling-edge EXTI0 source. The interrupt handler only sets a flag; the LED toggle happens in the main loop so the interrupt stays short."
+        },
+        "code": "#include \"stm32f4xx_hal.h\"\n\n#define LED_PORT     GPIOA\n#define LED_PIN      GPIO_PIN_5\n#define BUTTON_PORT  GPIOB\n#define BUTTON_PIN   GPIO_PIN_0\n\nstatic volatile uint8_t toggle_request = 0;\n\nstatic void led_init(void)\n{\n    GPIO_InitTypeDef init = {0};\n    __HAL_RCC_GPIOA_CLK_ENABLE();\n\n    HAL_GPIO_WritePin(LED_PORT, LED_PIN, GPIO_PIN_RESET);\n    init.Pin = LED_PIN;\n    init.Mode = GPIO_MODE_OUTPUT_PP;\n    init.Pull = GPIO_NOPULL;\n    init.Speed = GPIO_SPEED_FREQ_LOW;\n    HAL_GPIO_Init(LED_PORT, &init);\n}\n\nstatic void button_exti_init(void)\n{\n    GPIO_InitTypeDef init = {0};\n    __HAL_RCC_GPIOB_CLK_ENABLE();\n\n    init.Pin = BUTTON_PIN;\n    init.Mode = GPIO_MODE_IT_FALLING;   // 按下：高 -> 低\n    init.Pull = GPIO_PULLUP;\n    HAL_GPIO_Init(BUTTON_PORT, &init);\n\n    HAL_NVIC_SetPriority(EXTI0_IRQn, 5, 0);\n    HAL_NVIC_EnableIRQ(EXTI0_IRQn);\n}\n\nvoid HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)\n{\n    if (GPIO_Pin == BUTTON_PIN) {\n        toggle_request = 1;   // 中断里只置标志\n    }\n}\n\nvoid EXTI0_IRQHandler(void)\n{\n    HAL_GPIO_EXTI_IRQHandler(BUTTON_PIN);\n}\n\nint main(void)\n{\n    HAL_Init();\n    SystemClock_Config();\n    led_init();\n    button_exti_init();\n\n    for (;;) {\n        if (toggle_request) {\n            toggle_request = 0;\n            HAL_GPIO_TogglePin(LED_PORT, LED_PIN);\n        }\n        // 主循环可以继续做其他工作\n    }\n}",
+        "notes": [
+          {
+            "zh": "中断服务函数要短：不要在 HAL_GPIO_EXTI_Callback 里调用 HAL_Delay、等锁或做长计算，否则会阻塞其他中断与任务。",
+            "en": "Keep the interrupt short: do not call HAL_Delay, wait on locks, or do long work inside HAL_GPIO_EXTI_Callback, or you can block other interrupts and tasks."
+          },
+          {
+            "zh": "机械按键会抖动，可能产生多次下降沿。这里只演示机制；实际项目常用软件计时、外部 RC 或定时器轮询消抖。",
+            "en": "Mechanical buttons bounce and can create several falling edges. This only shows the mechanism; real projects debounce with a timer, software timing, or an RC filter."
+          }
+        ]
+      },
+      {
+        "id": "timer-interrupt",
+        "label": {
+          "zh": "定时器中断",
+          "en": "Timer interrupt"
+        },
+        "title": {
+          "zh": "定时器更新中断：让硬件负责 1 秒节拍",
+          "en": "Timer update interrupt: let hardware generate a 1-second tick"
+        },
+        "summary": {
+          "zh": "TIM3 按 PSC 与 ARR 分频，每秒产生一次更新中断；中断回调翻转 LED。CPU 不再用空循环数时间。",
+          "en": "TIM3 divides its clock with PSC and ARR to raise an update interrupt once per second; the callback toggles the LED. The CPU no longer burns cycles counting time."
+        },
+        "code": "#include \"stm32f4xx_hal.h\"\n\n#define LED_PORT  GPIOA\n#define LED_PIN   GPIO_PIN_5\n\nstatic TIM_HandleTypeDef htim3;\n\nstatic void led_init(void)\n{\n    GPIO_InitTypeDef init = {0};\n    __HAL_RCC_GPIOA_CLK_ENABLE();\n\n    HAL_GPIO_WritePin(LED_PORT, LED_PIN, GPIO_PIN_RESET);\n    init.Pin = LED_PIN;\n    init.Mode = GPIO_MODE_OUTPUT_PP;\n    init.Pull = GPIO_NOPULL;\n    init.Speed = GPIO_SPEED_FREQ_LOW;\n    HAL_GPIO_Init(LED_PORT, &init);\n}\n\nstatic void timer3_init_1hz(void)\n{\n    __HAL_RCC_TIM3_CLK_ENABLE();\n\n    htim3.Instance = TIM3;\n    htim3.Init.Prescaler = 8400 - 1;      // 84 MHz / 8400 = 10 kHz\n    htim3.Init.CounterMode = TIM_COUNTERMODE_UP;\n    htim3.Init.Period = 10000 - 1;        // 10 kHz / 10000 = 1 Hz\n    htim3.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;\n    htim3.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_ENABLE;\n    if (HAL_TIM_Base_Init(&htim3) != HAL_OK) {\n        Error_Handler();\n    }\n\n    HAL_NVIC_SetPriority(TIM3_IRQn, 5, 0);\n    HAL_NVIC_EnableIRQ(TIM3_IRQn);\n}\n\nvoid TIM3_IRQHandler(void)\n{\n    HAL_TIM_IRQHandler(&htim3);\n}\n\nvoid HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)\n{\n    if (htim->Instance == TIM3) {\n        HAL_GPIO_TogglePin(LED_PORT, LED_PIN);\n    }\n}\n\nint main(void)\n{\n    HAL_Init();\n    SystemClock_Config();\n    led_init();\n    timer3_init_1hz();\n\n    if (HAL_TIM_Base_Start_IT(&htim3) != HAL_OK) {\n        Error_Handler();\n    }\n\n    for (;;) {\n        // 主循环无需翻转 LED，定时器中断每秒执行一次\n    }\n}",
+        "notes": [
+          {
+            "zh": "PSC 与 ARR 的值取决于定时器输入时钟。这里按 84 MHz 估算（STM32F407 常见配置）；时钟树改了就要重新计算，否则周期不是 1 秒。",
+            "en": "PSC and ARR depend on the timer input clock. This assumes 84 MHz (a common STM32F407 setup); if your clock tree differs, recompute them or the period will not be one second."
+          },
+          {
+            "zh": "定时器中断把“等待时间”交给硬件计数；CPU 可以做别的事。周期很长或需要一次性的精确定时，才需要考虑更深的低功耗模式或其他定时器配置。",
+            "en": "The timer hardware does the waiting; the CPU can do other work. For long or one-shot timing, think about low-power modes and other timer configurations."
+          }
+        ]
+      },
+      {
+        "id": "dma-uart",
+        "label": {
+          "zh": "DMA 发送",
+          "en": "DMA transmit"
+        },
+        "title": {
+          "zh": "DMA + UART：让外设自己搬运字节",
+          "en": "DMA + UART: let hardware move the bytes"
+        },
+        "summary": {
+          "zh": "HAL_UART_Transmit_DMA 发起一次串口 DMA 发送，CPU 立即返回；每传完一个字节，由 DMA 与 USART 协作，完成后再通过回调通知。",
+          "en": "HAL_UART_Transmit_DMA starts a UART DMA transfer and returns to the CPU immediately; DMA and the USART move the bytes, then a callback reports completion."
+        },
+        "code": "#include \"stm32f4xx_hal.h\"\n\nextern UART_HandleTypeDef huart2;\n\nstatic uint8_t message[] = \"DMA sends this text while the CPU keeps working.\\r\\n\";\nstatic volatile uint8_t tx_done = 0;\n\nvoid HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)\n{\n    if (huart->Instance == USART2) {\n        tx_done = 1;\n    }\n}\n\nint main(void)\n{\n    HAL_Init();\n    SystemClock_Config();\n    MX_GPIO_Init();\n    MX_DMA_Init();         // DMA 控制器要在使用它的外设之前初始化\n    MX_USART2_UART_Init(); // CubeMX 中为 USART2_TX 启用 DMA\n\n    if (HAL_UART_Transmit_DMA(&huart2, message,\n                              (uint16_t)(sizeof(message) - 1)) != HAL_OK) {\n        Error_Handler();\n    }\n\n    for (;;) {\n        if (tx_done) {\n            tx_done = 0;\n            // 发送完成：可以准备下一帧\n        }\n    }\n}",
+        "notes": [
+          {
+            "zh": "DMA 只是“搬运工”：源地址、目的地址、长度和方向要配置正确；它不会自动判断数据是否过期。发送缓冲区在传输完成前不能被改写。",
+            "en": "DMA only moves data: source, destination, length, and direction must be configured correctly; it does not validate stale data. Do not modify the transmit buffer before the transfer completes."
+          },
+          {
+            "zh": "不同 STM32 的 USART 与 DMA 流/通道映射不同；示例假设 CubeMX 已生成 USART2 的 TX DMA 配置。HAL_UART_Transmit_DMA 返回 HAL_OK 只表示启动成功，不代表已经发完。",
+            "en": "USART and DMA stream/channel mappings vary by STM32 family; the example assumes CubeMX has configured USART2 TX DMA. HAL_UART_Transmit_DMA returning HAL_OK means the transfer started, not that it finished."
+          }
+        ]
+      }
+    ]
+  },
+  "analog-power-clock": {
+    "title": {
+      "zh": "ADC 与低功耗：C 语言示例",
+      "en": "ADC and low power: C examples"
+    },
+    "intro": {
+      "zh": "这组示例仍以 STM32 HAL 为例：一个展示 ADC 单次转换与简单的滑动平均，另一个展示 SLEEP 模式与外部中断唤醒。时钟与电源配置在不同 STM32 型号上差异很大，请结合 CubeMX 生成的初始化代码阅读。",
+      "en": "These examples also target STM32 HAL: one shows a single ADC conversion with a simple moving average, and the other shows SLEEP mode woken by an external interrupt. Clock and power configuration varies across STM32 families; read them together with your CubeMX initialization code."
+    },
+    "caution": {
+      "zh": "示例展示最小机制，不代表高精度测量方案。实际 ADC 精度受参考电压、采样时间、输入阻抗与噪声影响；低功耗数值必须在具体芯片与板卡上测量，不能直接照搬本示例的睡眠电流。",
+      "en": "These examples show a minimal mechanism, not a precision measurement design. ADC accuracy depends on the reference, sample time, source impedance, and noise; power figures must be measured on your specific part and board rather than inferred from this example."
+    },
+    "examples": [
+      {
+        "id": "adc-average",
+        "label": {
+          "zh": "ADC 单次转换",
+          "en": "ADC single conversion"
+        },
+        "title": {
+          "zh": "ADC 轮询采样 + 8 点滑动平均",
+          "en": "Polled ADC sample + 8-point moving average"
+        },
+        "summary": {
+          "zh": "HAL_ADC_Start 发起一次转换，HAL_ADC_PollForConversion 等待完成，HAL_ADC_GetValue 读取原始码值；再用一个环形数组做简单平均，降低随机噪声。",
+          "en": "HAL_ADC_Start begins one conversion, HAL_ADC_PollForConversion waits for it, and HAL_ADC_GetValue reads the raw code; a small ring buffer then averages the last eight samples to reduce random noise."
+        },
+        "code": "#include \"stm32f4xx_hal.h\"\n#include <stdint.h>\n\n#define ADC_SAMPLES 8\n\nADC_HandleTypeDef hadc1;\nstatic uint16_t samples[ADC_SAMPLES];\nstatic uint8_t sample_index = 0;\n\nstatic uint16_t adc_read_filtered(void)\n{\n    if (HAL_ADC_Start(&hadc1) != HAL_OK) {\n        Error_Handler();\n    }\n    if (HAL_ADC_PollForConversion(&hadc1, 10) != HAL_OK) {\n        HAL_ADC_Stop(&hadc1);\n        Error_Handler();\n    }\n\n    uint16_t raw = (uint16_t)HAL_ADC_GetValue(&hadc1);\n    HAL_ADC_Stop(&hadc1);\n\n    samples[sample_index] = raw;\n    sample_index = (uint8_t)((sample_index + 1u) % ADC_SAMPLES);\n\n    uint32_t sum = 0;\n    for (uint32_t i = 0; i < ADC_SAMPLES; i++) {\n        sum += samples[i];\n    }\n    return (uint16_t)(sum / ADC_SAMPLES);\n}\n\nint main(void)\n{\n    HAL_Init();\n    SystemClock_Config();\n    MX_GPIO_Init();\n    MX_ADC1_Init();  // CubeMX 生成的 ADC1 初始化\n\n    for (;;) {\n        uint16_t value = adc_read_filtered();\n        (void)value; // 这里可以把 value 用于控制或通信\n    }\n}",
+        "notes": [
+          {
+            "zh": "轮询方式适合低频、单通道演示；多通道或高频采样通常用定时器触发 ADC，并用 DMA 搬走结果，避免每次让 CPU 等待。",
+            "en": "Polling is fine for a low-rate single channel. Multi-channel or high-rate sampling usually triggers the ADC from a timer and moves results with DMA so the CPU does not wait each time."
+          },
+          {
+            "zh": "原始码值到电压的换算要代入参考电压与分辨率（例如 12 位 ADC：V = raw × VREF / 4096）；未校准或参考电压不稳会带来系统误差。",
+            "en": "Converting the raw code to volts needs the reference and resolution (for a 12-bit ADC, V = raw × VREF / 4096); an uncalibrated or noisy reference adds systematic error."
+          }
+        ]
+      },
+      {
+        "id": "sleep-wakeup",
+        "label": {
+          "zh": "SLEEP 与唤醒",
+          "en": "SLEEP and wake-up"
+        },
+        "title": {
+          "zh": "进入 SLEEP 模式，等 EXTI 中断把 CPU 叫醒",
+          "en": "Enter SLEEP and let an EXTI interrupt wake the CPU"
+        },
+        "summary": {
+          "zh": "主循环处理完后进入 SLEEP，执行 WFI 等待中断；按键的 EXTI 回调只置标志。唤醒后恢复 SysTick 并处理事件。",
+          "en": "After work, the main loop enters SLEEP and waits for an interrupt with WFI. The EXTI callback only sets a flag; after waking, the code resumes SysTick and handles the event."
+        },
+        "code": "#include \"stm32f4xx_hal.h\"\n\n#define LED_GPIO_Port GPIOA\n#define LED_Pin       GPIO_PIN_5\n#define BUTTON_Pin    GPIO_PIN_0\n\nstatic volatile uint8_t wakeup = 0;\n\nvoid HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)\n{\n    if (GPIO_Pin == BUTTON_Pin) {\n        wakeup = 1;\n    }\n}\n\nint main(void)\n{\n    HAL_Init();\n    SystemClock_Config();\n    MX_GPIO_Init(); // CubeMX：LED 输出，按键配置为 EXTI 下降沿中断\n\n    for (;;) {\n        if (!wakeup) {\n            HAL_SuspendTick();\n            HAL_PWR_EnterSLEEPMode(PWR_MAINREGULATOR_ON, PWR_SLEEPENTRY_WFI);\n            HAL_ResumeTick();\n        }\n        wakeup = 0;\n        HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);\n        // 主循环处理完成后再次进入 SLEEP，等待下一次 EXTI 唤醒\n    }\n}",
+        "notes": [
+          {
+            "zh": "SLEEP 只停止 CPU 时钟，外设仍可运行；STOP/STANDBY 更深，但唤醒来源、时钟恢复与数据保持条件更严格。",
+            "en": "SLEEP stops only the CPU clock while peripherals keep running; STOP and STANDBY go deeper but have stricter wake-up, clock recovery, and retention requirements."
+          },
+          {
+            "zh": "WFI 进入睡眠后，需要配置并使能能产生中断的 EXTI 线才能醒来；NVIC 中也要允许对应 EXTI 中断。",
+            "en": "After WFI, an enabled EXTI line that generates an interrupt is needed to wake; the corresponding EXTI interrupt must also be enabled in the NVIC."
+          }
+        ]
+      }
+    ]
+  },
+  "task-scheduling": {
+    "title": {
+      "zh": "FreeRTOS 任务与队列：C 语言示例",
+      "en": "FreeRTOS tasks and a queue: a C example"
+    },
+    "intro": {
+      "zh": "下面用原生 FreeRTOS API 演示两个任务：生产者定时检查按键并把事件放入队列，消费者阻塞等待队列，收到后翻转 LED。队列把“检测”与“处理”解耦，也让高优先级任务只在有工作时才运行。",
+      "en": "This native FreeRTOS example uses two tasks: a producer periodically checks a button and sends an event to a queue; a consumer blocks on the queue and toggles the LED when an event arrives. The queue decouples detection from handling and lets the higher-priority task run only when there is work."
+    },
+    "caution": {
+      "zh": "任务栈大小、优先级与节拍频率要按项目调整；示例用 256 words 的栈和 pdMS_TO_TICKS 仅作演示，没有在具体项目上做栈高水位测量。不要从 ISR 直接调用带 FromISR 后缀之外的普通队列 API。",
+      "en": "Stack sizes, priorities, and tick rate are project-specific; the 256-word stacks and pdMS_TO_TICKS are illustrative and no high-water-mark measurement is included. Do not call non-FromISR queue APIs directly from an ISR."
+    },
+    "examples": [
+      {
+        "id": "tasks-queue",
+        "label": {
+          "zh": "任务 + 队列",
+          "en": "Tasks + queue"
+        },
+        "title": {
+          "zh": "生产者任务与消费者任务通过队列通信",
+          "en": "A producer task and a consumer task communicate through a queue"
+        },
+        "summary": {
+          "zh": "producer_task 反复检查按键，把事件放入长度为 8 的队列；consumer_task 阻塞等待，事件到来才翻转 LED。高优先级消费者只在有数据时运行。",
+          "en": "producer_task checks the button and sends events to an 8-item queue; consumer_task blocks until an event arrives and then toggles the LED. The higher-priority consumer runs only when there is data."
+        },
+        "code": "#include \"stm32f4xx_hal.h\"\n#include \"FreeRTOS.h\"\n#include \"task.h\"\n#include \"queue.h\"\n#include <stdint.h>\n\n#define LED_GPIO_Port    GPIOA\n#define LED_Pin          GPIO_PIN_5\n#define BUTTON_GPIO_Port GPIOB\n#define BUTTON_Pin       GPIO_PIN_0\n\nstatic QueueHandle_t button_queue;\n\nstatic int button_pressed(void)\n{\n    return HAL_GPIO_ReadPin(BUTTON_GPIO_Port, BUTTON_Pin) == GPIO_PIN_RESET;\n}\n\nstatic void producer_task(void *argument)\n{\n    (void)argument;\n    const uint32_t event = 1;\n\n    for (;;) {\n        if (button_pressed()) {\n            xQueueSend(button_queue, &event, 0);\n            vTaskDelay(pdMS_TO_TICKS(50)); // 简单限速，避免按住时刷满队列\n        }\n        vTaskDelay(pdMS_TO_TICKS(10));\n    }\n}\n\nstatic void consumer_task(void *argument)\n{\n    (void)argument;\n    uint32_t event;\n\n    for (;;) {\n        if (xQueueReceive(button_queue, &event, portMAX_DELAY) == pdTRUE) {\n            HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);\n        }\n    }\n}\n\nint main(void)\n{\n    HAL_Init();\n    SystemClock_Config();\n    MX_GPIO_Init();\n\n    button_queue = xQueueCreate(8, sizeof(uint32_t));\n    if (button_queue == NULL) {\n        Error_Handler();\n    }\n\n    xTaskCreate(producer_task, \"button\", 256, NULL, 2, NULL);\n    xTaskCreate(consumer_task, \"led\", 256, NULL, 3, NULL);\n\n    vTaskStartScheduler();\n\n    for (;;) {\n        // 调度器正常启动后不会走到这里\n    }\n}",
+        "notes": [
+          {
+            "zh": "xQueueReceive 的 portMAX_DELAY 让消费者在没有事件时不占 CPU；这比两个任务各自忙等更省电，也更容易看清数据流。",
+            "en": "portMAX_DELAY in xQueueReceive lets the consumer sleep when there is no event; that saves power compared with two busy-waiting tasks and makes the data flow clearer."
+          },
+          {
+            "zh": "如果要从中断里发送事件，应改用 xQueueSendFromISR，并在退出中断后按需调用 portYIELD_FROM_ISR。",
+            "en": "If an ISR sends events, use xQueueSendFromISR and call portYIELD_FROM_ISR after the ISR when appropriate."
+          }
+        ]
+      }
+    ]
+  },
+  "low-power-reliability": {
+    "title": {
+      "zh": "独立看门狗：C 语言示例",
+      "en": "Independent watchdog: a C example"
+    },
+    "intro": {
+      "zh": "独立看门狗（IWDG）由独立的低速时钟驱动，程序跑飞或主循环卡死时，若没有按时“喂狗”，它会产生复位。示例按 STM32F4 的典型 LSI 约 32 kHz 估算约 1 秒超时。",
+      "en": "The independent watchdog (IWDG) runs from a separate low-speed clock. If the program goes astray or the main loop stalls, it resets the chip when not refreshed in time. This STM32F4 example estimates a roughly 1-second timeout from a typical 32 kHz LSI."
+    },
+    "caution": {
+      "zh": "LSI 频率会随温度和电压变化，IWDG 超时不是精密定时；量产项目应按器件手册留足余量，并验证复位原因、固件恢复与日志。不要把 HAL_IWDG_Refresh 放进定时器中断里无条件刷新，那样主循环卡死也会被“假喂”救回来。",
+      "en": "LSI frequency varies with temperature and voltage, so the timeout is not precision timing. Production code should leave margin per the datasheet and validate reset cause, recovery, and logging. Do not refresh unconditionally from a timer ISR; that would keep a stuck main loop alive."
+    },
+    "examples": [
+      {
+        "id": "iwdg",
+        "label": {
+          "zh": "IWDG 看门狗",
+          "en": "IWDG watchdog"
+        },
+        "title": {
+          "zh": "初始化约 1 秒的超时，并在健康时刷新",
+          "en": "Initialize a roughly 1-second timeout and refresh it when healthy"
+        },
+        "summary": {
+          "zh": "配置 IWDG 预分频与重装载值后启动；主循环在完成关键工作后刷新。若主循环在某处卡住不再刷新，IWDG 到期会复位芯片。",
+          "en": "Configure the IWDG prescaler and reload value, then start it; the main loop refreshes it after completing critical work. If the loop stalls and stops refreshing, the IWDG expires and resets the chip."
+        },
+        "code": "#include \"stm32f4xx_hal.h\"\n\nstatic IWDG_HandleTypeDef hiwdg;\n\nstatic void watchdog_init(void)\n{\n    hiwdg.Instance = IWDG;\n    hiwdg.Init.Prescaler = IWDG_PRESCALER_32;\n    hiwdg.Init.Reload = 1000 - 1;   // LSI≈32 kHz: 32 kHz / 32 / 1000 ≈ 1 s\n    hiwdg.Init.Window = IWDG_WINDOW_DISABLE;\n\n    if (HAL_IWDG_Init(&hiwdg) != HAL_OK) {\n        Error_Handler();\n    }\n}\n\nint main(void)\n{\n    HAL_Init();\n    SystemClock_Config();\n    MX_GPIO_Init();\n    watchdog_init();\n\n    for (;;) {\n        // 执行需要监控的主循环工作...\n        HAL_IWDG_Refresh(&hiwdg);  // 只有确认主循环健康时才刷新\n        HAL_Delay(200);\n    }\n}",
+        "notes": [
+          {
+            "zh": "IWDG 一旦启动，通常无法通过软件关闭；调试时可在调试器中配置冻结看门狗，量产固件则需要确保在所有正常路径上都有及时刷新。",
+            "en": "Once started, the IWDG normally cannot be disabled by software. During debugging you may pause it, but production firmware must ensure timely refreshes on every healthy path."
+          },
+          {
+            "zh": "看门狗复位后要记录复位原因，并尽快恢复系统；如果每次启动都在固定位置刷新，那只能覆盖“主循环卡死”这一类故障，不能替代完整的错误处理与测试。",
+            "en": "After a watchdog reset, record the reset cause and recover quickly. Refreshing at one fixed point only covers main-loop stalls; it does not replace complete error handling and testing."
+          }
+        ]
+      }
+    ]
+  }
+}
+    // __CODE_EXAMPLES_END__
+
     // Every UI string is kept as a zh/en pair so the two dictionaries cannot drift.
     const UI_TEXT = {
       'panel.title': { zh: '嵌入式百科', en: 'Embedded Encyclopedia' },
@@ -13034,11 +13311,11 @@ window.__ModuleLoader__.load({
       'search.type.category': { zh: '分区', en: 'Section' },
       'search.type.path': { zh: '路径', en: 'Path' },
       'search.type.radar': { zh: '议题', en: 'Question' },
-      'side.kicker': { zh: '0.2.0 · 科普内容版', en: '0.2.0 · Science edition' },
-      'side.title': { zh: '科普内容已上线', en: 'The science library is live' },
+      'side.kicker': { zh: '0.3.0 · C 示例版', en: '0.3.0 · C examples edition' },
+      'side.title': { zh: '科普内容与 C 示例已上线', en: 'Science content and C examples are live' },
       'side.text': { zh: '{published} / {total} 条词条已发布，内容持续更新中。', en: '{published} of {total} entries published, with ongoing updates.' },
       'side.link': { zh: '查看来源规范', en: 'Read the source standard' },
-      'home.eyebrow': { zh: '0.2.0 · 科普内容版', en: '0.2.0 · SCIENCE EDITION' },
+      'home.eyebrow': { zh: '0.3.0 · 科普内容 + C 示例', en: '0.3.0 · SCIENCE + C EXAMPLES' },
       'home.title': { zh: '把嵌入式世界，一次看懂。', en: 'Embedded systems, mapped clearly.' },
       'home.lead': { zh: '从一颗芯片、一行固件到一辆智能汽车——一个重来源、可交叉验证、持续更新的嵌入式知识库。', en: 'From a chip and a line of firmware to a connected vehicle — a source-first, cross-checked, continuously updated knowledge base for embedded systems.' },
       'home.cta': { zh: '探索知识地图', en: 'Explore the knowledge map' },
@@ -13104,6 +13381,13 @@ window.__ModuleLoader__.load({
       'article.sourcesIntro': { zh: '以下来源均于 {date} 访问。A 类为一手或官方资料，B 类为权威二手资料；结论后的编号对应此列表。', en: 'All sources were accessed on {date}. Type A is primary/official material; type B is authoritative secondary material. Numbers after claims refer to this list.' },
       'article.citeAria': { zh: '跳到来源 {number}', en: 'Jump to source {number}' },
       'article.tableSource': { zh: '来源', en: 'Sources' },
+      'article.exampleLink': { zh: '查看 C 示例', en: 'View C examples' },
+      'examples.back': { zh: '返回词条', en: 'Back to entry' },
+      'examples.badge': { zh: 'C 语言示例', en: 'C code examples' },
+      'examples.cautionTitle': { zh: '使用说明', en: 'Before you run' },
+      'examples.keyPointsTitle': { zh: '关键点', en: 'Key points' },
+      'examples.count': { zh: '{count} 个示例', en: '{count} examples' },
+      'examples.tabListAria': { zh: '选择示例', en: 'Choose an example' },
       'detail.back': { zh: '返回知识库', en: 'Back to library' },
       'detail.badge': { zh: '版式预览 · 未发布', en: 'Layout preview · Unpublished' },
       'detail.notice': { zh: '这是条目版式预览，不是知识内容。正式条目只有在完成多源交叉验证后才会发布。', en: 'This is a layout preview, not article content. Real entries publish only after multi-source cross-checking.' },
@@ -13221,7 +13505,7 @@ window.__ModuleLoader__.load({
       'prefs.reset': { zh: '恢复默认偏好', en: 'Reset preferences' },
       'prefs.resetDone': { zh: '已恢复默认偏好', en: 'Preferences reset' },
       'prefs.saved': { zh: '自动保存到本机', en: 'Saved automatically on this device' },
-      'foot.left': { zh: '嵌入式百科 · v0.2.0 · 来源与核验记录随文', en: 'Embedded Encyclopedia · v0.2.0 · Sources and verification notes included' },
+      'foot.left': { zh: '嵌入式百科 · v0.3.0 · 来源与核验记录随文', en: 'Embedded Encyclopedia · v0.3.0 · Sources and verification notes included' },
       'foot.right': { zh: '{count} 条已发布词条 · 持续建设中', en: '{count} published entries · Still growing' },
     }
 
@@ -13989,6 +14273,50 @@ window.__ModuleLoader__.load({
       .ee-radar-sources .ee-source-item { padding: 9px 10px; }
       .ee-radar-brief .ee-radar-status { max-width: 150px; white-space: normal; line-height: 1.5; text-align: left; }
 
+      .ee-article-title-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
+      .ee-article-title-row .ee-paper-title { flex: 1; min-width: 0; }
+      .ee-example-link { flex: none; display: inline-flex; align-items: center; gap: 6px; margin-top: 12px; padding: 7px 11px; border: 1px solid var(--ee-line-strong); border-radius: 9px; background: var(--ee-accent-soft); color: var(--ee-accent-strong); font-size: .76em; font-weight: 650; line-height: 1.4; white-space: nowrap; transition: background .15s ease, border-color .15s ease, color .15s ease, transform .15s ease; }
+      .ee-example-link:hover { background: var(--ee-accent); border-color: var(--ee-accent); color: var(--ee-accent-ink); }
+      .ee-example-link:active { transform: translateY(1px); }
+      .ee-code-page { width: 100%; max-width: 1120px; margin: 0 auto; padding: 27px 30px 24px; }
+      .ee-code-caution { margin: 14px 0 0; padding: 11px 14px; border: 1px solid var(--ee-amber-line); border-radius: 10px; background: var(--ee-amber-soft); color: var(--ee-ink); font-size: .8em; line-height: 1.68; }
+      .ee-code-caution strong { display: block; margin-bottom: 3px; font-size: .86em; color: var(--ee-amber); }
+      .ee-code-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 14px; }
+      .ee-code-tab { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 5px 13px; border: 1px solid var(--ee-line); border-radius: 999px; background: var(--ee-surface-2); color: var(--ee-ink-2); font-size: .78em; font-weight: 550; text-align: left; transition: background .15s ease, border-color .15s ease, color .15s ease; }
+      .ee-code-tab:hover { background: var(--ee-surface-3); color: var(--ee-ink); }
+      .ee-code-tab[aria-selected="true"] { background: var(--ee-accent); border-color: var(--ee-accent); color: var(--ee-accent-ink); font-weight: 650; }
+      .ee-code-tab-index { font-size: .84em; opacity: .7; font-variant-numeric: tabular-nums; }
+      .ee-code-example { margin-top: 14px; padding: 18px 20px 20px; border: 1px solid var(--ee-line); border-radius: 14px; background: var(--ee-surface); box-shadow: var(--ee-shadow-sm); }
+      .ee-code-example-head { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin-bottom: 8px; }
+      .ee-code-tag { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 6px; background: var(--ee-accent-soft); color: var(--ee-accent-strong); font-size: .68em; font-weight: 650; line-height: 1.6; }
+      .ee-code-example-title { margin: 0 0 7px; font-size: 1.08em; font-weight: 650; line-height: 1.45; color: var(--ee-ink); }
+      .ee-code-example-summary { margin: 0 0 13px; font-size: .88em; line-height: 1.75; color: var(--ee-ink); }
+      .ee-code-scroll { margin: 0; border: 1px solid rgba(255, 255, 255, .13); border-radius: 12px; background: rgba(4, 10, 16, .82); overflow-x: auto; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06); scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .28) transparent; }
+      .ee-code-table { display: inline-block; min-width: 100%; padding: 13px 0; color: #e8f3ef; font-family: "Cascadia Code", "JetBrains Mono", Consolas, "Courier New", monospace; font-size: .78em; line-height: 1.68; tab-size: 4; }
+      .ee-code-row { display: flex; min-height: 1.68em; }
+      .ee-code-row:hover { background: rgba(255, 255, 255, .035); }
+      .ee-code-line-no { flex: none; width: 46px; padding-right: 14px; text-align: right; color: #78908a; user-select: none; font-variant-numeric: tabular-nums; }
+      .ee-code-line { white-space: pre; padding-right: 22px; }
+      .ee-code-comment { color: #8fa7a1; font-style: italic; }
+      .ee-code-keyword { color: #d8b4fe; }
+      .ee-code-type { color: #7dd3fc; }
+      .ee-code-string { color: #fcd34d; }
+      .ee-code-number { color: #fda4af; }
+      .ee-code-func { color: #93c5fd; }
+      .ee-code-pre { color: #5eead4; }
+      .ee-code-notes { margin-top: 14px; padding-top: 13px; border-top: 1px solid var(--ee-line); }
+      .ee-code-notes-title { margin: 0 0 8px; font-size: .76em; font-weight: 650; letter-spacing: .02em; color: var(--ee-accent-strong); }
+      .ee-code-notes ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+      .ee-code-notes li { display: flex; align-items: flex-start; gap: 8px; font-size: .82em; line-height: 1.7; color: var(--ee-ink); }
+      .ee-code-notes .ee-aside-icon { margin-top: 3px; color: var(--ee-accent-strong); }
+
+      @container ee-main (max-width: 700px) {
+        .ee-article-title-row { flex-direction: column; gap: 0; }
+        .ee-example-link { margin-top: 0; }
+        .ee-code-page { padding: 20px 18px 18px; }
+        .ee-code-example { padding: 15px 13px 16px; }
+      }
+
       @media (prefers-reduced-motion: reduce) {
         .ee-app *, .ee-app *::before, .ee-app *::after { transition-duration: .001ms !important; animation-duration: .001ms !important; }
       }
@@ -14563,7 +14891,124 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function PublishedEntry({ t, loc, category, topic, article, onBack }) {
+    const C_KEYWORDS = new Set([
+      'auto', 'break', 'case', 'const', 'continue', 'default', 'do', 'else', 'enum',
+      'extern', 'for', 'goto', 'if', 'inline', 'register', 'restrict', 'return',
+      'sizeof', 'static', 'struct', 'switch', 'typedef', 'union', 'volatile', 'while',
+      '_Bool', 'true', 'false',
+    ])
+    const C_TYPES = new Set([
+      'void', 'char', 'short', 'int', 'long', 'float', 'double', 'signed', 'unsigned',
+      'int8_t', 'int16_t', 'int32_t', 'int64_t', 'uint8_t', 'uint16_t', 'uint32_t',
+      'uint64_t', 'size_t', 'bool', 'NULL',
+    ])
+    const C_TOKEN_RE = /(\/\/[^\n]*)|("(?:\\.|[^"\\])*")|('(?:\\.|[^'\\])*')|(\b[A-Za-z_]\w*\b)|(\b\d[\w.]*\b)/g
+
+    function highlightCLine(line) {
+      if (line.trimStart().startsWith('#')) {
+        return [h('span', { key: 'pre', className: 'ee-code-pre' }, line)]
+      }
+      const nodes = []
+      let last = 0
+      let match
+      C_TOKEN_RE.lastIndex = 0
+      while ((match = C_TOKEN_RE.exec(line)) !== null) {
+        if (match.index > last) nodes.push(h('span', { key: `p${last}` }, line.slice(last, match.index)))
+        const text = match[0]
+        let cls
+        if (match[1]) cls = 'ee-code-comment'
+        else if (match[2] || match[3]) cls = 'ee-code-string'
+        else if (match[4]) {
+          if (C_TYPES.has(text)) cls = 'ee-code-type'
+          else if (C_KEYWORDS.has(text)) cls = 'ee-code-keyword'
+          else if (line[match.index + text.length] === '(') cls = 'ee-code-func'
+        } else if (match[5]) cls = 'ee-code-number'
+        nodes.push(h('span', { key: `t${match.index}`, ...(cls ? { className: cls } : {}) }, text))
+        last = C_TOKEN_RE.lastIndex
+      }
+      if (last < line.length) nodes.push(h('span', { key: `e${last}` }, line.slice(last)))
+      return nodes.length > 0 ? nodes : [h('span', { key: 'blank' }, ' ')]
+    }
+
+    function CodeExamplesView({ t, loc, category, examples, onBack }) {
+      const [activeId, setActiveId] = useState(() => examples.examples[0].id)
+      const sample = examples.examples.find(item => item.id === activeId) ?? examples.examples[0]
+      const codeLines = String(sample.code).replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n')
+      return h('div', { className: 'ee-view' },
+        h('div', { className: 'ee-detail-top' },
+          h('button', { type: 'button', className: 'ee-back-link', onClick: onBack },
+            h(Icon, { name: 'left', size: 15 }), t('examples.back')),
+        ),
+        h('article', { className: `ee-paper ee-code-page ee-tone-${category.tone}` },
+          h('div', { className: 'ee-paper-head' },
+            h('span', { className: 'ee-topic-cat' },
+              h('span', { className: 'ee-topic-cat-dot' }),
+              tr(loc, category.title),
+            ),
+            h('span', { className: 'ee-status-published' },
+              h(Icon, { name: 'code', size: 12 }),
+              t('examples.badge'),
+            ),
+          ),
+          h('h1', { className: 'ee-paper-title' }, tr(loc, examples.title)),
+          h('p', { className: 'ee-paper-lead' }, tr(loc, examples.intro)),
+          h('div', { className: 'ee-code-caution' },
+            h('strong', null, t('examples.cautionTitle')),
+            tr(loc, examples.caution),
+          ),
+          h('div', {
+            className: 'ee-code-tabs', role: 'tablist', 'aria-label': t('examples.tabListAria'),
+          },
+            examples.examples.map((item, index) => h('button', {
+              key: item.id,
+              type: 'button',
+              role: 'tab',
+              id: `ee-code-tab-${item.id}`,
+              'aria-selected': item.id === sample.id ? 'true' : 'false',
+              'aria-controls': `ee-code-panel-${item.id}`,
+              className: 'ee-code-tab',
+              onClick: () => setActiveId(item.id),
+            },
+              h('span', { className: 'ee-code-tab-index' }, `0${index + 1}`),
+              tr(loc, item.label),
+            )),
+          ),
+          h('section', {
+            key: sample.id,
+            className: 'ee-code-example',
+            role: 'tabpanel',
+            id: `ee-code-panel-${sample.id}`,
+            'aria-labelledby': `ee-code-tab-${sample.id}`,
+          },
+            h('div', { className: 'ee-code-example-head' },
+              h('span', { className: 'ee-code-tag' }, tr(loc, sample.label)),
+            ),
+            h('h2', { className: 'ee-code-example-title' }, tr(loc, sample.title)),
+            h('p', { className: 'ee-code-example-summary' }, tr(loc, sample.summary)),
+            h('div', {
+              className: 'ee-code-scroll', role: 'region',
+              'aria-label': tr(loc, sample.title), tabIndex: 0,
+            },
+              h('div', { className: 'ee-code-table' },
+                codeLines.map((line, index) => h('div', { key: index, className: 'ee-code-row' },
+                  h('span', { className: 'ee-code-line-no', 'aria-hidden': 'true' }, String(index + 1)),
+                  h('span', { className: 'ee-code-line' }, highlightCLine(line)),
+                )),
+              ),
+            ),
+            h('div', { className: 'ee-code-notes' },
+              h('h3', { className: 'ee-code-notes-title' }, t('examples.keyPointsTitle')),
+              h('ul', null, (sample.notes ?? []).map((note, index) => h('li', { key: index },
+                h('span', { className: 'ee-aside-icon' }, h(Icon, { name: 'check', size: 14 })),
+                h('span', null, tr(loc, note)),
+              ))),
+            ),
+          ),
+        ),
+      )
+    }
+
+    function PublishedEntry({ t, loc, category, topic, article, onOpenExamples, onBack }) {
       const sourceNumbers = {}
       article.sources.forEach((sourceId, index) => {
         sourceNumbers[sourceId] = index + 1
@@ -14631,7 +15076,15 @@ window.__ModuleLoader__.load({
                 t('article.verifiedBadge'),
               ),
             ),
-            h('h1', { className: 'ee-paper-title' }, tr(loc, topic.title)),
+            h('div', { className: 'ee-article-title-row' },
+              h('h1', { className: 'ee-paper-title' }, tr(loc, topic.title)),
+              typeof onOpenExamples === 'function'
+                ? h('button', {
+                  type: 'button', className: 'ee-example-link', onClick: onOpenExamples,
+                  title: t('article.exampleLink'),
+                }, h(Icon, { name: 'code', size: 15 }), t('article.exampleLink'), h(Icon, { name: 'arrow', size: 13 }))
+                : null,
+            ),
             h('p', { className: 'ee-paper-lead' }, tr(loc, article.summary)),
             h('div', { className: 'ee-article-meta-row' },
               h('span', { className: 'ee-meta-chip' }, h(Icon, { name: 'shield', size: 13 }), t('article.verifiedAt', { date: article.verifiedAt })),
@@ -14702,9 +15155,9 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function TopicPreview({ t, loc, category, topic, article, onBack }) {
+    function TopicPreview({ t, loc, category, topic, article, onOpenExamples, onBack }) {
       if (article !== undefined) {
-        return h(PublishedEntry, { t, loc, category, topic, article, onBack })
+        return h(PublishedEntry, { t, loc, category, topic, article, onOpenExamples, onBack })
       }
       const sections = [
         { title: 'detail.s1Title', body: 'detail.s1Body' },
@@ -15202,6 +15655,7 @@ window.__ModuleLoader__.load({
       const [view, setView] = useState('home')
       const [category, setCategory] = useState('all')
       const [topic, setTopic] = useState(null)
+      const [examplesOpen, setExamplesOpen] = useState(false)
       const [query, setQuery] = useState('')
       const [searchFocused, setSearchFocused] = useState(false)
       const [prefs, setPrefs] = useState(readPrefs)
@@ -15219,7 +15673,7 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         if (mainRef.current !== null) mainRef.current.scrollTop = 0
-      }, [view, category, topic])
+      }, [view, category, topic, examplesOpen])
 
       useEffect(() => {
         if (!searchFocused) return undefined
@@ -15281,6 +15735,7 @@ window.__ModuleLoader__.load({
         setView('library')
         setCategory(next)
         setTopic(null)
+        setExamplesOpen(false)
         closeSearch()
       }
 
@@ -15288,12 +15743,14 @@ window.__ModuleLoader__.load({
         setView('library')
         setCategory(categoryId)
         setTopic({ categoryId, topicId })
+        setExamplesOpen(false)
         closeSearch()
       }
 
       const selectView = (next) => {
         setView(next)
         setTopic(null)
+        setExamplesOpen(false)
         if (next === 'library') setCategory('all')
         closeSearch()
       }
@@ -15312,6 +15769,7 @@ window.__ModuleLoader__.load({
         setView('library')
         setCategory('all')
         setTopic(null)
+        setExamplesOpen(false)
       }
 
       const toggleInterest = (id) => {
@@ -15339,17 +15797,30 @@ window.__ModuleLoader__.load({
           ? undefined
           : group.topics.find(item => item.id === topic.topicId)
         if (group !== undefined && entry !== undefined) {
-          content = h(TopicPreview, {
-            t, loc, category: group, topic: entry,
-            article: ENTRIES[`${group.id}/${entry.id}`],
-            onBack: () => setTopic(null),
-          })
+          const article = ENTRIES[`${group.id}/${entry.id}`]
+          const examples = article === undefined ? undefined : CODE_EXAMPLES[article.id]
+          if (examplesOpen && examples !== undefined) {
+            content = h(CodeExamplesView, {
+              key: article.id, t, loc, category: group, examples,
+              onBack: () => setExamplesOpen(false),
+            })
+          } else {
+            content = h(TopicPreview, {
+              t, loc, category: group, topic: entry, article,
+              onOpenExamples: examples === undefined ? undefined : () => setExamplesOpen(true),
+              onBack: () => {
+                setExamplesOpen(false)
+                setTopic(null)
+              },
+            })
+          }
         } else {
           content = h(LibraryView, {
             t, loc, prefs, category, query,
             onCategory: (id) => {
               setCategory(id)
               setTopic(null)
+              setExamplesOpen(false)
             },
             onClearQuery: () => setQuery(''),
             onOpenTopic: openTopic,
